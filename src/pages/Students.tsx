@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { isUnknown } from '../api/outcome';
 import * as api from '../api/real';
 import * as F from '../domain/fmt';
 import type { Fail, Student, UserRow } from '../domain/types';
 import { useAsync, useDebounced } from '../state/hooks';
+import { useReader } from '../state/reader';
+import { CardPill, LoanTable, TxTable } from '../ui/domain';
 import {
   Avatar, Button, Chips, DataTable, Empty, ErrorBox, FailNote, KV, Loading, Note, PageHeader, Pager, Panel,
   Pill, SearchBox, TextField, useToast,
@@ -70,7 +72,12 @@ export function StudentDetail() {
   const { id } = useParams();
   const nav = useNavigate();
   const sid = Number(id);
+  const rd = useReader();
   const q = useAsync(() => api.getStudent(sid), [sid]);
+  const cards = useAsync(() => api.listCards({ studentId: sid, size: 100, sort: 'createdAt,desc' }), [sid, rd.opSeq], true);
+  const loans = useAsync(() => api.listLoans({ studentId: sid, status: 'BORROWED', size: 10, sort: 'dueAt,asc' }), [sid, rd.opSeq], true);
+  const txs = useAsync(() => api.listTransactions({ studentId: sid, size: 5, sort: 'transactedAt,desc' }), [sid, rd.opSeq], true);
+  const current = cards.data?.find((c) => c.managementStatus === 'ACTIVE' && c.issuanceStatus !== 'FAILED');
   if (q.loading && !q.data) return <Loading />;
   if (q.error) return <><PageHeader title="Sinh viên" back={{ to: '/students', label: 'Danh sách' }} /><ErrorBox error={q.error} onRetry={q.reload} /></>;
   const s = q.data!;
@@ -81,7 +88,8 @@ export function StudentDetail() {
         actions={<>
           <Button onClick={() => nav(`/students/${s.id}/edit`)}>Sửa hồ sơ</Button>
           {!s.userId && <Button onClick={() => nav(`/students/${s.id}/account`)}>Cấp tài khoản</Button>}
-          <Button variant="primary" onClick={() => nav(`/students/${s.id}/issue`)}>Phát hành thẻ</Button>
+          {current ? <Button variant="primary" onClick={() => nav(`/cards/${current.id}`)}>Mở thẻ hiện hành</Button>
+            : <Button variant="primary" disabled={!cards.data} onClick={() => nav(`/students/${s.id}/issue`)}>Phát hành thẻ</Button>}
         </>}
       />
       <div className="grid grid-2">
@@ -96,7 +104,22 @@ export function StudentDetail() {
           {s.userId ? <Pill tone="green">Đã liên kết tài khoản #{s.userId}</Pill> : <Note tone="amber" title="Chưa có tài khoản">Sinh viên chưa thể đăng nhập ứng dụng. Bấm "Cấp tài khoản" để tạo.</Note>}
         </Panel>
       </div>
-      <Note tone="blue" title="Thẻ, mượn trả, ví">Các dữ liệu này của sinh viên chưa có API đọc trên Backend nên chưa hiển thị ở đây. Dùng "Đầu đọc thẻ" để xem trạng thái thẻ đang cắm.</Note>
+      <Panel title="Thẻ">
+        {cards.error ? <ErrorBox error={cards.error} onRetry={cards.reload} /> : !cards.data ? <Loading /> : cards.data.length === 0 ? <Empty title="Chưa có thẻ" hint='Bấm "Phát hành thẻ" để cấp thẻ đầu tiên.' /> : (
+          <DataTable caption="Thẻ của sinh viên" rows={cards.data} rowKey={(c) => String(c.id)} onRowClick={(c) => nav(`/cards/${c.id}`)} columns={[
+            { key: 'u', header: 'Mã trên thẻ', render: (c) => <span className="mono">{c.cardUid}</span> }, { key: 's', header: 'Trạng thái', render: (c) => <CardPill card={c} /> },
+            { key: 'e', header: 'Hết hạn', render: (c) => F.isoDate(c.expiresOn) },
+            { key: 'b', header: 'Số dư / nợ', align: 'right', render: (c) => `${F.money(c.synced?.balanceVnd ?? 0)} / ${F.money(c.synced?.debtVnd ?? 0)}` },
+            { key: 'a', header: 'Cập nhật lúc', render: (c) => F.isoDateTime(c.synced?.at) },
+          ]} />
+        )}
+      </Panel>
+      <Panel title="Sách đang mượn" actions={<Link to={`/loans?studentId=${sid}&status=ALL`}>Xem tất cả</Link>}>
+        {loans.error ? <ErrorBox error={loans.error} onRetry={loans.reload} /> : !loans.data ? <Loading /> : loans.data.length ? <LoanTable rows={loans.data} showStudent={false} /> : <Empty title="Không có sách đang mượn" />}
+      </Panel>
+      <Panel title="Giao dịch gần đây" actions={<Link to={`/transactions?studentId=${sid}`}>Xem tất cả</Link>}>
+        {txs.error ? <ErrorBox error={txs.error} onRetry={txs.reload} /> : !txs.data ? <Loading /> : txs.data.length ? <TxTable rows={txs.data} showStudent={false} /> : <Empty title="Chưa có giao dịch" />}
+      </Panel>
     </>
   );
 }

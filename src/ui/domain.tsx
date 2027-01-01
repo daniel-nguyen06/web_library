@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { unknownText } from '../api/outcome';
 import type { CardLock } from '../domain/cardLock';
 import * as F from '../domain/fmt';
 import {
@@ -67,7 +68,7 @@ export function UnknownPanel({ what, error }: { what: string; error: Fail }) {
   return (
     <Panel title="Chưa xác định kết quả" tone="danger">
       <Note tone="red" title={`Không ${what} lại`}>
-        {error.message} Thẻ có thể đã được ghi. Giữ thẻ lại và đối soát để biết kết quả thật.
+        {unknownText(error)} Thẻ có thể đã được ghi. Giữ thẻ lại và đối soát để biết kết quả thật.
       </Note>
       <Link className="btn btn-primary" to="/reconciliation">Chuyển tới Đối soát</Link>
     </Panel>

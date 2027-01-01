@@ -10,6 +10,11 @@ const SURELY_NOT_APPLIED = new Set([
   'CARD_APPLET_NOT_FOUND', 'CARD_KEYS_UNAVAILABLE',
 ]);
 
+/** Lời giải thích cho kết quả chưa xác định; không dùng thông điệp chung vì chúng khuyên "thử lại". */
+export const unknownText = (f: Fail): string =>
+  (/UNKNOWN/.test(f.code) || f.code === 'CARD_OPERATION_IN_PROGRESS' || f.code === 'CARD_WRITE_VERIFY_FAILED'
+    ? f.message : 'Đã gửi yêu cầu nhưng không nhận được kết quả rõ ràng từ máy chủ.');
+
 export function isUnknown(f: Fail): boolean {
   if (f.code === ERR.NETWORK || f.code === ERR.CLIENT_TIMEOUT || f.code === ERR.BAD_RESPONSE) return true;
   if (/UNKNOWN/.test(f.code) || f.details?.outcome === 'UNKNOWN') return true;

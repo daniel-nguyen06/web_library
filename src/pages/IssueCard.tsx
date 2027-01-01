@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { unknownText } from '../api/outcome';
 import * as api from '../api/real';
 import * as F from '../domain/fmt';
 import { isValidPin } from '../domain/rules';
@@ -165,7 +166,7 @@ export function IssueUnknown({ a }: { a: IssueAttempt }) {
   };
   return (
     <Panel title="Chưa xác định kết quả phát hành" tone="danger">
-      <Note tone="red" title="Không phát hành lại">{a.error?.message ?? 'Chưa biết thẻ đã được ghi hay chưa.'} Giữ riêng thẻ này và đối soát để biết kết quả thật.</Note>
+      <Note tone="red" title="Không phát hành lại">{a.error ? unknownText(a.error) : 'Chưa biết thẻ đã được ghi hay chưa.'} Giữ riêng thẻ này và đối soát để biết kết quả thật.</Note>
       <KV rows={[['Mã thao tác', a.operationId ? `#${a.operationId}` : 'Chưa nhận được'], ['Gửi lúc', F.dateTime(a.sentAt)]]} />
       {a.operationId === null ? (
         <>

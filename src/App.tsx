@@ -4,11 +4,19 @@ import { AppProvider, homeOf, useApp } from './state/app';
 import { ReaderProvider } from './state/reader';
 import { ToastProvider } from './ui/kit';
 import { Layout } from './ui/Layout';
+import { AccountList } from './pages/Accounts';
+import { BookDetail, BookForm, BookList } from './pages/Books';
 import { CardDetail, CardList } from './pages/Cards';
+import { BorrowPage, ReturnPage } from './pages/Circulation';
+import { Dashboard } from './pages/Dashboard';
+import { FinancePage } from './pages/Finance';
 import { IssueCard } from './pages/IssueCard';
+import { LoanDetail, LoanList } from './pages/Loans';
 import { Login } from './pages/Login';
 import { ReaderPage } from './pages/Reader';
+import { ReconciliationPage } from './pages/Reconciliation';
 import { StudentAccount, StudentDetail, StudentForm, StudentList } from './pages/Students';
+import { TransactionDetail, TransactionList } from './pages/Transactions';
 
 /** Chỉ cho đúng vai trò vào; sai vai trò thì về trang chủ của mình. */
 function Guard({ role }: { role: Role }) {
@@ -30,7 +38,20 @@ export default function App() {
             <Routes>
               <Route path="/login" element={<Login />} />
               <Route element={<Guard role="ADMIN" />}>
-                <Route index element={<Navigate to="/reader" replace />} />
+                <Route index element={<Dashboard />} />
+                <Route path="borrow" element={<BorrowPage />} />
+                <Route path="return" element={<ReturnPage />} />
+                <Route path="finance" element={<FinancePage />} />
+                <Route path="reconciliation" element={<ReconciliationPage />} />
+                <Route path="books" element={<BookList admin />} />
+                <Route path="books/new" element={<BookForm />} />
+                <Route path="books/:id" element={<BookDetail admin />} />
+                <Route path="books/:id/edit" element={<BookForm />} />
+                <Route path="loans" element={<LoanList />} />
+                <Route path="loans/:id" element={<LoanDetail />} />
+                <Route path="transactions" element={<TransactionList />} />
+                <Route path="transactions/:id" element={<TransactionDetail />} />
+                <Route path="accounts" element={<AccountList />} />
                 <Route path="reader" element={<ReaderPage />} />
                 <Route path="students" element={<StudentList />} />
                 <Route path="students/new" element={<StudentForm />} />

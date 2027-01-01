@@ -225,3 +225,18 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   * { animation: none !important; transition: none !important; }
 }
 .apdu-hex { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1rem; font-weight: 700; letter-spacing: 0.04em; }
+
+/* ---------- Danh sách dạng mục (đọc tốt trên điện thoại) ---------- */
+.item-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.item { font: inherit; color: inherit; width: 100%; text-align: left; display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.item-link { cursor: pointer; }
+.item-link:hover { border-color: var(--primary); }
+.item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.item-end { text-align: right; flex: none; }
+.book-head { display: flex; gap: 18px; align-items: flex-start; }
+.book-head .grow { flex: 1; min-width: 0; }
+.toolbar .field { margin-bottom: 0; }
+@media (max-width: 560px) {
+  .book-head { flex-direction: column; }
+  .book-head .grow { width: 100%; }
+}

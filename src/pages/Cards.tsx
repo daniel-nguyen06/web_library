@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import * as api from '../api/real';
-import { isUnknown } from '../api/outcome';
+import { isUnknown, unknownText } from '../api/outcome';
 import * as F from '../domain/fmt';
 import { REVOKE_REASON_LABEL, opLabel, type CardInfo, type Fail, type RevokeReason } from '../domain/types';
 import { useAsync, useDebounced } from '../state/hooks';
@@ -187,7 +187,7 @@ export function CardDetail() {
 function DbFail({ error, onCheck }: { error: Fail | null; onCheck: () => void }) {
   if (!error) return null;
   if (!isUnknown(error) || error.code === 'CARD_OPERATION_IN_PROGRESS') return <FailNote error={error} />;
-  return <Note tone="amber" title="Chưa rõ đã lưu hay chưa">{error.message} <Button onClick={onCheck}>Đóng và xem trạng thái thật</Button></Note>;
+  return <Note tone="amber" title="Chưa rõ đã lưu hay chưa">{unknownText(error)} <Button onClick={onCheck}>Đóng và xem trạng thái thật</Button></Note>;
 }
 
 interface DP<T> { card: CardInfo; onClose: () => void; onDone: (r: T) => void; onCheck: () => void }
