@@ -30,7 +30,7 @@ interface ReaderCtx {
   verifyPin(pin: string): Promise<Result<api.VerifyPinResult>>;
   loadProfile(): Promise<Result<CardProfile>>;
   changePin(oldPin: string, newPin: string): Promise<Result<api.ChangePinResult>>;
-  unblock(puk: string, newPin: string): Promise<Result<api.CardWriteResult>>;
+  unblock(newPin: string, puk?: string): Promise<Result<api.CardWriteResult>>;
   updateProfile(p: { fullName: string; dateOfBirth: string | null; classDepartment: string | null }): Promise<Result<api.CardWriteResult>>;
   writePhoto(jpeg: Uint8Array): Promise<Result<api.CardWriteResult>>;
   readPhoto(): Promise<Result<Uint8Array>>;
@@ -193,15 +193,15 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
     return r;
   }), [withSession]);
 
-  const unblock = useCallback((puk: string, np: string) => withSession(async (sid) => {
-    const r = await api.unblockCard(sid, puk, np);
+  const unblock = useCallback((np: string, puk?: string) => withSession(async (sid) => {
+    const r = await api.unblockCard(sid, np, puk);
     if (r.ok) {
       setPinVerified(false);
       setChip((c) => c ? {
         ...c, appletState: r.data.appletState ?? c.appletState,
         pinTriesLeft: r.data.pinTriesLeft ?? c.pinTriesLeft, pukTriesLeft: r.data.pukTriesLeft ?? c.pukTriesLeft,
       } : c);
-    } else if (r.code === 'CARD_PUK_INCORRECT' && r.triesLeft !== undefined) {
+    } else if ((r.code === 'CARD_PUK_INCORRECT' || r.code === 'CARD_PUK_MISMATCH') && r.triesLeft !== undefined) {
       setChip((c) => c ? { ...c, pukTriesLeft: r.triesLeft! } : c);
     }
     return r;

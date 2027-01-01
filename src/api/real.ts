@@ -87,8 +87,9 @@ export interface CardWriteResult {
   pukTriesLeft?: number; pinVerified?: boolean; unblockedAt?: string; verified?: boolean; mysqlSynced?: boolean;
   profile?: CardProfile; sizeBytes?: number; blocks?: number; sha256?: string; storedAt?: string;
 }
-export const unblockCard = (sessionId: string, puk: string, newPin: string) =>
-  request<CardWriteResult>('POST', `${E}/card-sessions/${encodeURIComponent(sessionId)}/unblock`, { json: { puk, newPin } });
+/** Backend tự dẫn xuất PUK; chỉ gửi `puk` cho thẻ cũ (Backend trả CARD_PUK_REQUIRED). */
+export const unblockCard = (sessionId: string, newPin: string, puk?: string) =>
+  request<CardWriteResult>('POST', `${E}/card-sessions/${encodeURIComponent(sessionId)}/unblock`, { json: puk ? { puk, newPin } : { newPin } });
 export const updateCardProfile = (sessionId: string, p: { fullName: string; dateOfBirth: string | null; classDepartment: string | null }) =>
   request<CardWriteResult>('PATCH', `${E}/card-sessions/${encodeURIComponent(sessionId)}/profile`, { json: p });
 export const writeCardPhoto = (sessionId: string, jpeg: Uint8Array) =>
@@ -128,7 +129,7 @@ export function isChipJpeg(b: Uint8Array): boolean {
 }
 
 // ---------------- Phát hành thẻ (M2 v1.0) ----------------
-export const issueCard = (b: { idempotencyKey: string; sessionId: string; studentId: number; pin: string; puk: string; expiresOn: string }) =>
+export const issueCard = (b: { idempotencyKey: string; sessionId: string; studentId: number; pin: string; expiresOn: string }) =>
   request<IssuedCard>('POST', `${E}/cards/issue`, { json: b });
 export const reconcileIssue = (operationId: number, sessionId: string) =>
   request<IssuedCard>('POST', `${E}/cards/operations/${operationId}/reconcile`, { json: { sessionId } });

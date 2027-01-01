@@ -23,8 +23,8 @@ Cần Node.js 20+.
 | Mục | Backend thật | Ghi chú |
 |---|---|---|
 | Đăng nhập, Sinh viên (xem/tạo/sửa), tài khoản sinh viên | ✔ | PATCH không xóa được trường (CC-22) |
-| Đầu đọc ảo, phiên thẻ, xác thực PIN, đọc/sửa hồ sơ & ảnh thẻ, đổi PIN, mở khóa PUK | ✔ | một request một lúc, không tự thử lại |
-| Phát hành thẻ (idempotencyKey, PUK sinh ở client, UNKNOWN → đối soát) | ✔ | `/students/:id/issue` |
+| Đầu đọc ảo, phiên thẻ, xác thực PIN, đọc/sửa hồ sơ & ảnh thẻ, đổi PIN, mở khóa PIN (Backend tự tính PUK; chỉ hỏi PUK với thẻ cũ) | ✔ | một request một lúc, không tự thử lại |
+| Phát hành thẻ (idempotencyKey, PUK do Backend dẫn xuất, UNKNOWN → đối soát) | ✔ | `/students/:id/issue` |
 | Sách, khoản mượn, ví/giao dịch, đối soát, thông báo, quản lý thẻ (gia hạn/thu hồi) | ✘ mô phỏng | Backend chưa có API; hiện banner "CHẾ ĐỘ MÔ PHỎNG" |
 
 ## An toàn

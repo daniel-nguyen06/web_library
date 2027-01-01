@@ -193,6 +193,9 @@ export function messageFor(code: string, serverMessage?: string, httpStatus?: nu
     case 'CARD_NOT_ACTIVE': return 'Thẻ không ở trạng thái đã phát hành và đang hoạt động trong hồ sơ thư viện.';
     case 'CARD_PIN_CHANGE_UNKNOWN': return 'Chưa thể xác định PIN đã đổi hay chưa (mất phản hồi từ thẻ). Phiên đã đóng. Không thử lại PIN cũ hoặc mới — báo thủ thư phụ trách.';
     case 'CARD_PUK_INCORRECT': return 'PUK không đúng. PIN không đổi.';
+    case 'CARD_PUK_REQUIRED': return 'Thẻ này phát hành trước khi có PUK dẫn xuất. Nhập PUK 8 số đã ghi lại lúc phát hành.';
+    case 'CARD_PUK_MISMATCH': return 'Thẻ từ chối PUK do hệ thống tính. Hệ thống sẽ không thử lại để tránh hủy thẻ — báo quản trị viên kiểm tra thẻ này.';
+    case 'PUK_KEY_UNAVAILABLE': return 'Backend chưa có đúng khóa chủ PUK nên chưa phát hành hoặc mở khóa thẻ được. Thẻ chưa bị thay đổi — báo quản trị viên.';
     case 'CARD_UNBLOCK_UNKNOWN': return 'Chưa thể xác định thẻ đã được mở khoá hay chưa (mất phản hồi từ thẻ). Phiên đã đóng. Không thử lại PUK — báo thủ thư phụ trách.';
     case 'CARD_PROFILE_UPDATE_UNKNOWN': return 'Chưa thể xác định hồ sơ trên chip đã được ghi hay chưa. Phiên đã đóng. Không gửi lại — cắm lại thẻ, xác thực PIN và đọc hồ sơ để đối chiếu.';
     case 'CARD_WRITE_UNKNOWN': return 'Đã gửi lệnh ghi nhưng không nhận được phản hồi từ thẻ — chưa thể xác định thẻ đã đổi hay chưa. Phiên đã đóng. Không gửi lại; cắm lại thẻ, xác thực PIN và đọc thẻ để đối chiếu.';

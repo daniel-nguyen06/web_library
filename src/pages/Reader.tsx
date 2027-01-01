@@ -102,7 +102,7 @@ function RealReader() {
 
               <Panel title="TRÊN THẺ · ĐỌC SAU XÁC THỰC PIN" actions={
                 chip.appletState === 'PIN_BLOCKED'
-                  ? <Button variant="primary" onClick={() => setModal('unblock')}>Mở khóa bằng PUK</Button>
+                  ? <Button variant="primary" onClick={() => setModal('unblock')}>Mở khóa PIN</Button>
                   : chip.appletState === 'ACTIVE' && !r.pinVerified
                     ? <Button variant="primary" onClick={() => setModal('pin')} disabled={r.busy}>Xác thực PIN</Button> : undefined
               }>
@@ -207,23 +207,29 @@ function ChangePinModal({ onClose }: { onClose: () => void }) {
 function UnblockModal({ onClose }: { onClose: () => void }) {
   const r = useReader();
   const toast = useToast();
+  // Chỉ hiện ô PUK khi Backend báo đây là thẻ cũ (phát hành trước khi có PUK dẫn xuất).
+  const [needPuk, setNeedPuk] = useState(false);
   const [puk, setPuk] = useState(''); const [n, setN] = useState(''); const [n2, setN2] = useState('');
   const [err, setErr] = useState<Fail | null>(null); const [busy, setBusy] = useState(false);
-  const bad = !isValidPuk(puk) || !isValidPin(n) || n !== n2;
+  const bad = (needPuk && !isValidPuk(puk)) || !isValidPin(n) || n !== n2;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (bad || busy) return;
     setBusy(true); setErr(null);
-    const res = await r.unblock(puk, n);
-    setPuk(''); setN(''); setN2(''); setBusy(false);
+    const res = await r.unblock(n, needPuk ? puk : undefined);
+    setBusy(false);
+    // Chưa có lệnh nào gửi lên thẻ: giữ PIN mới vừa nhập, chỉ hỏi thêm PUK.
+    if (!res.ok && res.code === 'CARD_PUK_REQUIRED') { setNeedPuk(true); return; }
+    setPuk(''); setN(''); setN2('');
     if (res.ok) { toast('Đã mở khóa PIN.'); onClose(); } else setErr(res);
   };
   return (
-    <Modal title="Mở khóa PIN bằng PUK" onClose={onClose} width={420} dismissible={!busy} footer={<><Button onClick={onClose} disabled={busy}>Hủy</Button><Button variant="primary" busy={busy} disabled={bad} onClick={submit}>Mở khóa</Button></>}>
+    <Modal title="Mở khóa PIN" onClose={onClose} width={420} dismissible={!busy} footer={<><Button onClick={onClose} disabled={busy}>Hủy</Button><Button variant="primary" busy={busy} disabled={bad} onClick={submit}>Mở khóa</Button></>}>
       <form onSubmit={submit}>
-        <Note tone="amber">Nhập sai PUK 5 lần thẻ sẽ bị hủy vĩnh viễn. PUK còn lại: {r.chip?.pukTriesLeft ?? '?'}/5.</Note>
-        <SecretField label="PUK (8 chữ số)" value={puk} onChange={setPuk} max={8} autoFocus />
-        <SecretField label="PIN mới" value={n} onChange={setN} max={6} />
+        <Note tone="amber" title="Kiểm tra người cầm thẻ">Đối chiếu sinh viên với ảnh hoặc giấy tờ trước khi mở khóa, rồi để sinh viên tự nhập PIN mới.</Note>
+        {needPuk && <Note tone="red" title="Thẻ cũ: cần PUK đã ghi lại">Thẻ này phát hành trước khi có PUK dẫn xuất. Nhập sai PUK 5 lần thẻ sẽ bị hủy vĩnh viễn. PUK còn lại: {r.chip?.pukTriesLeft ?? '?'}/5.</Note>}
+        {needPuk && <SecretField label="PUK (8 chữ số)" value={puk} onChange={setPuk} max={8} autoFocus />}
+        <SecretField label="PIN mới" value={n} onChange={setN} max={6} autoFocus={!needPuk} />
         <SecretField label="Nhập lại PIN mới" value={n2} onChange={setN2} max={6} error={n2 && n !== n2 ? 'Hai PIN không khớp.' : undefined} />
         <FailNote error={err} /><button type="submit" hidden />
       </form>

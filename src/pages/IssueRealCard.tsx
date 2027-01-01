@@ -5,7 +5,7 @@ import { numberDetail } from '../api/http';
 import * as F from '../domain/fmt';
 import { isValidPin } from '../domain/rules';
 import type { Fail, IssuedCard, Student } from '../domain/types';
-import { generatePuk, uuid, useAsync } from '../state/hooks';
+import { uuid, useAsync } from '../state/hooks';
 import { useReader } from '../state/reader';
 import { Button, ErrorBox, FailNote, KV, Loading, Note, PageHeader, Panel, Pill, SecretField, TextField, useToast } from '../ui/kit';
 import { Steps } from '../ui/domain';
@@ -19,8 +19,8 @@ const defaultExpiry = () => {
 
 /**
  * Phát hành thẻ cho sinh viên qua Backend thật (M2 v1.0).
- * - idempotencyKey sinh một lần cho mỗi lần phát hành; RETRY_SAME dùng lại cùng key + cùng PIN/PUK.
- * - PUK 8 số sinh ở client, hiện MỘT lần, phải xác nhận đã ghi lại trước khi gửi.
+ * - idempotencyKey sinh một lần cho mỗi lần phát hành; RETRY_SAME dùng lại cùng key + cùng PIN.
+ * - PUK do Backend dẫn xuất từ khóa chủ và CardID; web không sinh, không nhận, không hiển thị PUK.
  * - Kết quả UNKNOWN: KHÔNG phát hành lại; đối soát bằng phiên thẻ mới.
  */
 export function IssueRealCard() {
@@ -34,9 +34,6 @@ export function IssueRealCard() {
   const [phase, setPhase] = useState<Phase>('form');
   const [expiry, setExpiry] = useState(defaultExpiry);
   const [pin, setPin] = useState(''); const [pin2, setPin2] = useState('');
-  const [puk, setPuk] = useState(() => generatePuk());
-  const [saved, setSaved] = useState(false);
-  const [showPuk, setShowPuk] = useState(true);
   const [result, setResult] = useState<IssuedCard | null>(null);
   const [err, setErr] = useState<Fail | null>(null);
   const [opId, setOpId] = useState<number | null>(null);
@@ -54,12 +51,12 @@ export function IssueRealCard() {
   const send = async () => {
     if (!rd.session) return;
     setPhase('sending'); setErr(null);
-    const res = await api.issueCard({ idempotencyKey: key.current, sessionId: rd.session.sessionId, studentId: sid, pin, puk, expiresOn: expiry });
+    const res = await api.issueCard({ idempotencyKey: key.current, sessionId: rd.session.sessionId, studentId: sid, pin, expiresOn: expiry });
     if (res.ok) {
       setResult(res.data);
       const st = res.data.operationStatus;
       setOpId(res.data.operationId);
-      if (st === 'SUCCEEDED' || st === 'SUCCESS') { setPhase('done'); setPin(''); setPin2(''); setPuk(''); }
+      if (st === 'SUCCEEDED' || st === 'SUCCESS') { setPhase('done'); setPin(''); setPin2(''); }
       else if (st === 'UNKNOWN' || st === 'RECONCILING' || st === 'UNVERIFIED') setPhase('unknown');
       else if (st === 'RETRY_SAME') setPhase('retry');
       else setPhase('failed');
@@ -81,7 +78,7 @@ export function IssueRealCard() {
     const res = await api.reconcileIssue(opId, rd.session.sessionId);
     if (res.ok) {
       setResult(res.data); setErr(null);
-      if (res.data.operationStatus === 'SUCCEEDED') { setPhase('done'); setPin(''); setPin2(''); setPuk(''); }
+      if (res.data.operationStatus === 'SUCCEEDED') { setPhase('done'); setPin(''); setPin2(''); }
       else setPhase('unknown');
     } else { setErr(res); setPhase('unknown'); }
   };
@@ -126,18 +123,9 @@ export function IssueRealCard() {
                 disabled={phase !== 'form'} error={!expiryOk ? 'Ngày hết hạn phải sau hôm nay.' : undefined} />
               <SecretField label="PIN ban đầu (4–6 chữ số)" value={pin} onChange={setPin} max={6} error={pinErr} />
               <SecretField label="Nhập lại PIN" value={pin2} onChange={setPin2} max={6} error={pin2Err} />
-              <div className="note note-amber" role="group" aria-label="Mã PUK">
-                <strong>Mã PUK (chỉ hiện một lần)</strong>
-                <div className="row" style={{ marginTop: 6 }}>
-                  <span className="mono" style={{ fontSize: 22, letterSpacing: 3 }}>{showPuk ? puk : '••••••••'}</span>
-                  <Button onClick={() => setShowPuk((v) => !v)}>{showPuk ? 'Ẩn' : 'Hiện'}</Button>
-                  <Button onClick={() => { setPuk(generatePuk()); setSaved(false); }} disabled={phase !== 'form'}>Sinh lại</Button>
-                </div>
-                <p style={{ margin: '8px 0' }}>PUK dùng để mở khóa PIN và gia hạn thẻ. Sau khi phát hành sẽ không xem lại được; Backend và web không lưu PUK. Hãy giao PUK cho chủ thẻ / ghi vào phong bì niêm phong.</p>
-                <label className="check"><input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> <span>Tôi đã ghi lại mã PUK này</span></label>
-              </div>
+              <Note tone="gray">Không cần nhập hay ghi lại PUK: Backend tự tính PUK riêng cho từng thẻ khi phát hành và khi mở khóa.</Note>
               <div className="row" style={{ marginTop: 12 }}>
-                <Button variant="primary" disabled={!formOk || !saved || phase !== 'form'} onClick={() => setPhase('review')}>Tiếp tục</Button>
+                <Button variant="primary" disabled={!formOk || phase !== 'form'} onClick={() => setPhase('review')}>Tiếp tục</Button>
               </div>
             </Panel>
           </div>
@@ -156,7 +144,7 @@ export function IssueRealCard() {
                 </div>
               </Panel>
             )}
-            <Note tone="gray">PIN và PUK chỉ nằm trong bộ nhớ trang này, không ghi nhật ký, không lưu trình duyệt.</Note>
+            <Note tone="gray">PIN chỉ nằm trong bộ nhớ trang này, không ghi nhật ký, không lưu trình duyệt.</Note>
           </div>
         </div>
       )}
@@ -178,7 +166,7 @@ export function IssueRealCard() {
 
       {phase === 'retry' && (
         <Panel title="Chưa phát hành xong — có thể gửi lại" tone="warn">
-          <Note tone="amber" title="RETRY_SAME">Backend xác định có thể thử lại <strong>cùng thao tác</strong> (cùng khóa, cùng PIN/PUK). Không đổi thông tin.</Note>
+          <Note tone="amber" title="RETRY_SAME">Backend xác định có thể thử lại <strong>cùng thao tác</strong> (cùng khóa, cùng PIN). Không đổi thông tin.</Note>
           <FailNote error={err} />
           <div className="row">
             <Button variant="primary" onClick={() => void send()}>Gửi lại cùng thao tác</Button>
