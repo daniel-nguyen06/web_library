@@ -1,26 +1,23 @@
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AppProvider, useApp } from './state/app';
+import type { Role } from './domain/types';
+import { AppProvider, homeOf, useApp } from './state/app';
 import { ReaderProvider } from './state/reader';
 import { ToastProvider } from './ui/kit';
 import { Layout } from './ui/Layout';
-import { BookDetail, BookForm, BookList } from './pages/Books';
-import { CardDetail, CardList, IssueDemoCard } from './pages/Cards';
-import { BorrowPage, ReturnPage } from './pages/Circulation';
-import { Dashboard } from './pages/Dashboard';
-import { FinancePage, WalletPage } from './pages/Finance';
 import { IssueRealCard } from './pages/IssueRealCard';
-import { LoanDetail, LoanList } from './pages/Loans';
 import { Login } from './pages/Login';
-import { Notifications } from './pages/Notifications';
 import { ReaderPage } from './pages/Reader';
-import { ReconDetail, ReconList } from './pages/Reconciliation';
-import { SettingsPage } from './pages/Settings';
 import { StudentAccount, StudentDetail, StudentForm, StudentList } from './pages/Students';
-import { TransactionDetail, TransactionList } from './pages/Transactions';
 
-function Guard() {
+/** Chỉ cho đúng vai trò vào; sai vai trò thì về trang chủ của mình. */
+function Guard({ role }: { role: Role }) {
   const { user } = useApp();
-  return user ? <Layout /> : <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/login" replace />;
+  return user.role === role ? <Layout /> : <Navigate to={homeOf(user.role)} replace />;
+}
+function Home() {
+  const { user } = useApp();
+  return <Navigate to={user ? homeOf(user.role) : '/login'} replace />;
 }
 
 export default function App() {
@@ -31,36 +28,20 @@ export default function App() {
           <HashRouter>
             <Routes>
               <Route path="/login" element={<Login />} />
-              <Route element={<Guard />}>
-                <Route index element={<Dashboard />} />
+              <Route element={<Guard role="ADMIN" />}>
+                <Route index element={<Navigate to="/reader" replace />} />
                 <Route path="reader" element={<ReaderPage />} />
-                <Route path="borrow" element={<BorrowPage />} />
-                <Route path="return" element={<ReturnPage />} />
-                <Route path="finance" element={<FinancePage />} />
                 <Route path="students" element={<StudentList />} />
                 <Route path="students/new" element={<StudentForm />} />
                 <Route path="students/:id" element={<StudentDetail />} />
                 <Route path="students/:id/edit" element={<StudentForm />} />
                 <Route path="students/:id/account" element={<StudentAccount />} />
                 <Route path="students/:id/issue" element={<IssueRealCard />} />
-                <Route path="cards" element={<CardList />} />
-                <Route path="cards/issue" element={<IssueDemoCard />} />
-                <Route path="cards/:id" element={<CardDetail />} />
-                <Route path="books" element={<BookList />} />
-                <Route path="books/new" element={<BookForm />} />
-                <Route path="books/:id" element={<BookDetail />} />
-                <Route path="books/:id/edit" element={<BookForm />} />
-                <Route path="loans" element={<LoanList />} />
-                <Route path="loans/:id" element={<LoanDetail />} />
-                <Route path="wallet" element={<WalletPage />} />
-                <Route path="transactions" element={<TransactionList />} />
-                <Route path="transactions/:id" element={<TransactionDetail />} />
-                <Route path="reconciliation" element={<ReconList />} />
-                <Route path="reconciliation/:id" element={<ReconDetail />} />
-                <Route path="notifications" element={<Notifications />} />
-                <Route path="settings" element={<SettingsPage />} />
               </Route>
-              <Route path="*" element={<Navigate to="/" replace />} />
+              <Route path="me" element={<Guard role="STUDENT" />}>
+                <Route index element={<p>Cổng sinh viên</p>} />
+              </Route>
+              <Route path="*" element={<Home />} />
             </Routes>
           </HashRouter>
         </ReaderProvider>

@@ -1,9 +1,9 @@
-// Các lời gọi REST tới Backend thật — chỉ những endpoint đã được Android đối chiếu với Backend.
-// Nguồn: ApiService.java + docs/ANDROID_API_INVENTORY.md. Mỗi lệnh ghi chỉ gửi MỘT request.
+// Các lời gọi REST tới Backend theo REST_API_CONTRACT_V2 (phần không đổi theo CURRENT/M2/M3).
+// Mỗi lệnh ghi chỉ gửi MỘT request.
 
 import { ERR, fail, ok, type Account, type CardProfile, type CardSessionInfo, type ChipStatus, type IssuedCard,
   type Result, type Student, type VirtualReader } from '../domain/types';
-import { basicHeader, request, requestBytes } from './http';
+import { TIMEOUT_ISSUE, basicHeader, request, requestBytes } from './http';
 
 const E = '/api/v1';
 
@@ -12,8 +12,8 @@ export async function me(username: string, password: string): Promise<Result<Acc
   const r = await request<Account>('GET', `${E}/auth/me`, { authorization: basicHeader(username, password) });
   if (!r.ok) return r;
   const a = r.data;
-  if (a.role !== 'ADMIN') {
-    return fail('ACCESS_DENIED', 'Cổng quản trị chỉ dành cho tài khoản Thủ thư (ADMIN).');
+  if (a.role !== 'ADMIN' && a.role !== 'STUDENT') {
+    return fail('ACCESS_DENIED', 'Vai trò của tài khoản này chưa được hỗ trợ.');
   }
   if (a.status && a.status !== 'ACTIVE') return fail('ACCOUNT_LOCKED', 'Tài khoản không ở trạng thái hoạt động.');
   return r;
@@ -70,7 +70,7 @@ export const cardSessionStatus = (sessionId: string) =>
   request<ChipStatus>('GET', `${E}/card-sessions/${encodeURIComponent(sessionId)}/status`);
 /** `authorization` truyền tường minh để vẫn đóng được phiên khi đăng xuất ngay sau đó. */
 export const closeCardSession = (sessionId: string, authorization?: string) =>
-  request<void>('DELETE', `${E}/card-sessions/${encodeURIComponent(sessionId)}`, { authorization, ignore401: true });
+  request<void>('DELETE', `${E}/card-sessions/${encodeURIComponent(sessionId)}`, { authorization, ignore401: true, keepalive: true });
 
 export interface VerifyPinResult { verified: boolean; cardUid: string; appletState: string; pinTriesLeft?: number; verifiedAt?: string }
 export const verifyCardPin = (sessionId: string, pin: string) =>
@@ -129,6 +129,6 @@ export function isChipJpeg(b: Uint8Array): boolean {
 
 // ---------------- Phát hành thẻ (M2 v1.0) ----------------
 export const issueCard = (b: { idempotencyKey: string; sessionId: string; studentId: number; pin: string; puk: string; expiresOn: string }) =>
-  request<IssuedCard>('POST', `${E}/cards/issue`, { json: b });
+  request<IssuedCard>('POST', `${E}/cards/issue`, { json: b, timeoutMs: TIMEOUT_ISSUE });
 export const reconcileIssue = (operationId: number, sessionId: string) =>
-  request<IssuedCard>('POST', `${E}/cards/operations/${operationId}/reconcile`, { json: { sessionId } });
+  request<IssuedCard>('POST', `${E}/cards/operations/${operationId}/reconcile`, { json: { sessionId }, timeoutMs: TIMEOUT_ISSUE });

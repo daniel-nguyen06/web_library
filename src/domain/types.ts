@@ -1,185 +1,22 @@
-// Mô hình dữ liệu — chuyển từ model/*.java của app Android.
-// Thời gian demo là epoch milliseconds (0 = chưa có). Dữ liệu từ Backend thật dùng chuỗi ISO.
+// Mô hình dữ liệu theo REST_API_CONTRACT_V2 (và CURRENT/M2/M3 cho phần không đổi).
+// Thời điểm là chuỗi ISO-8601 UTC, ngày là yyyy-MM-dd, tiền là số nguyên VND.
 
-export type CardStatus = 'UNISSUED' | 'ACTIVE' | 'PIN_BLOCKED' | 'EXPIRED' | 'REVOKED' | 'CANCELLED';
-export const CARD_STATUS_LABEL: Record<CardStatus, string> = {
-  UNISSUED: 'Thẻ trắng',
-  ACTIVE: 'Hoạt động',
-  PIN_BLOCKED: 'Khóa PIN',
-  EXPIRED: 'Hết hạn',
-  REVOKED: 'Đã thu hồi',
-  CANCELLED: 'Đã hủy',
-};
+export type Role = 'ADMIN' | 'STUDENT';
 
-export type CopyStatus = 'AVAILABLE' | 'BORROWED' | 'DAMAGED' | 'LOST';
-export const COPY_STATUS_LABEL: Record<CopyStatus, string> = {
-  AVAILABLE: 'Sẵn sàng',
-  BORROWED: 'Đang mượn',
-  DAMAGED: 'Hư hỏng',
-  LOST: 'Thất lạc',
-};
-
-export type TxType =
-  | 'BORROW' | 'RETURN' | 'TOP_UP' | 'PAY_FINE' | 'ISSUE' | 'CHANGE_PIN'
-  | 'UNBLOCK' | 'RENEW' | 'REVOKE' | 'PROFILE' | 'PHOTO';
-/** writesCard = giao dịch ghi lên chip và tăng bộ đếm. */
-export const TX_TYPES: Record<TxType, { label: string; writesCard: boolean }> = {
-  BORROW: { label: 'Mượn sách', writesCard: true },
-  RETURN: { label: 'Trả sách', writesCard: true },
-  TOP_UP: { label: 'Nạp tiền', writesCard: true },
-  PAY_FINE: { label: 'Thanh toán phạt', writesCard: true },
-  ISSUE: { label: 'Phát hành thẻ', writesCard: false },
-  CHANGE_PIN: { label: 'Đổi PIN', writesCard: true },
-  UNBLOCK: { label: 'Mở khóa PIN', writesCard: true },
-  RENEW: { label: 'Gia hạn thẻ', writesCard: true },
-  REVOKE: { label: 'Thu hồi thẻ', writesCard: false },
-  PROFILE: { label: 'Cập nhật hồ sơ thẻ', writesCard: true },
-  PHOTO: { label: 'Cập nhật ảnh thẻ', writesCard: true },
-};
-
-export type TxStatus = 'SUCCESS' | 'FAILED' | 'PENDING';
-export const TX_STATUS_LABEL: Record<TxStatus, string> = {
-  SUCCESS: 'Thành công',
-  FAILED: 'Thất bại',
-  PENDING: 'Chờ đối soát',
-};
-
-export interface Book {
-  id: string;
-  title: string;
-  author: string;
-  category: string;
-  coverBg: string;
-  coverFg: string;
-  rating: number;
-  pages: number;
-  year: number;
-  isbn: string;
-  publisher: string;
-  description: string;
-  isNew: boolean;
-  totalCopies: number;
-  availableCopies: number;
+export interface Account {
+  id: number;
+  username: string;
+  role: Role;
+  status: string;
+  studentId?: number | null;
+}
+export interface UserRow extends Account {
+  studentCode?: string | null;
+  studentName?: string | null;
+  lastLoginAt?: string | null;
+  createdAt?: string;
 }
 
-export interface BookCopy {
-  id: string;
-  bookId: string;
-  shelf: string;
-  status: CopyStatus;
-  loanId?: string;
-  bookTitle?: string;
-  bookAuthor?: string;
-  coverBg?: string;
-  coverFg?: string;
-}
-
-export interface CardLogEntry {
-  counter: number;
-  type: TxType;
-  amount: number;
-  time: number;
-  txId: string;
-}
-
-export interface SmartCard {
-  id: string;
-  cardNo: string;
-  readerId?: string;
-  status: CardStatus;
-  holderName?: string;
-  studentCode?: string;
-  faculty?: string;
-  cohort?: string;
-  issuedAt: number;
-  expiresAt: number;
-  balance: number;
-  debt: number;
-  /** Bộ đếm giao dịch trên chip. */
-  counter: number;
-  /** Bộ đếm Backend đang kỳ vọng theo nhật ký. */
-  journalCounter: number;
-  pinTriesLeft: number;
-  pukTriesLeft: number;
-  pukUsed: boolean;
-  revokeReason?: string;
-  lastSyncAt: number;
-  /** Demo: mô phỏng thẻ không phản hồi khi cắm vào đầu đọc ảo. */
-  simulateNoResponse: boolean;
-  history: CardLogEntry[];
-  borrowedCopies: string[];
-  /** Chỉ trong kho demo — không bao giờ ra UI. */
-  pinHash: string;
-  pukHash: string;
-}
-
-export interface Loan {
-  id: string;
-  copyId: string;
-  bookId: string;
-  readerId?: string;
-  cardId: string;
-  bookTitle: string;
-  bookAuthor: string;
-  readerName?: string;
-  coverBg: string;
-  coverFg: string;
-  borrowedAt: number;
-  dueAt: number;
-  returnedAt: number;
-  fine: number;
-  finePaidFromBalance: number;
-  fineToDebt: number;
-  borrowTxId?: string;
-  returnTxId?: string;
-}
-
-export interface LibraryTransaction {
-  id: string;
-  type: TxType;
-  status: TxStatus;
-  cardId: string;
-  cardNo: string;
-  readerId?: string;
-  readerName?: string;
-  amount: number;
-  balanceBefore: number;
-  balanceAfter: number;
-  debtBefore: number;
-  debtAfter: number;
-  counterBefore: number;
-  counterAfter: number;
-  time: number;
-  detail?: string;
-  bookTitle?: string;
-  copyId?: string;
-  loanId?: string;
-  dueAt?: number;
-  fine: number;
-  finePaidFromBalance: number;
-  fineToDebt: number;
-  operator?: string;
-  note?: string;
-}
-
-/** Bạn đọc (sinh viên) của Chế độ Demo — bản ghi MySQL mô phỏng. */
-export interface DemoReader {
-  id: string;
-  studentCode: string;
-  fullName: string;
-  email: string;
-  phone: string;
-  faculty: string;
-  cohort: string;
-  cardId?: string;
-}
-export interface DemoReaderView extends DemoReader {
-  cardStatus?: CardStatus;
-  activeLoans: number;
-  debt: number;
-}
-
-/** Hồ sơ sinh viên — khớp StudentResponse của Backend thật. */
 export interface Student {
   id: number;
   studentCode: string;
@@ -192,93 +29,57 @@ export interface Student {
   updatedAt?: string;
 }
 
-export type ReconKind = 'COUNTER_MISMATCH' | 'UNKNOWN_RESULT';
-export type ReconStatus = 'OPEN' | 'STILL_MISMATCH' | 'CONFIRMED' | 'INVESTIGATING';
-export const RECON_STATUS_LABEL: Record<ReconStatus, string> = {
-  OPEN: 'Cần đối soát',
-  STILL_MISMATCH: 'Vẫn chênh lệch',
-  CONFIRMED: 'Đã xác minh',
-  INVESTIGATING: 'Cần điều tra',
+// ---------------- Thẻ ----------------
+export type CardAuth = 'BLANK' | 'VERIFIED' | 'FAILED' | 'NOT_ENROLLED';
+export type RevokeReason = 'LOST' | 'STOLEN' | 'DAMAGED' | 'PIN_PUK_LOCKED' | 'EXPIRED' | 'OTHER';
+export const REVOKE_REASON_LABEL: Record<RevokeReason, string> = {
+  LOST: 'Mất thẻ', STOLEN: 'Bị lấy cắp', DAMAGED: 'Hỏng thẻ', PIN_PUK_LOCKED: 'Khóa hẳn, không mở được PIN',
+  EXPIRED: 'Hết hạn', OTHER: 'Lý do khác',
 };
-export interface ReconIssue {
-  id: string;
-  kind: ReconKind;
-  status: ReconStatus;
-  cardId: string;
-  cardNo: string;
-  readerName?: string;
-  txId: string;
-  txType: TxType;
-  journalCounter: number;
-  /** -1 = chưa đọc được từ thẻ. */
-  cardCounter: number;
-  journalBalance: number;
-  cardBalance: number;
-  detectedAt: number;
-  lastCheckedAt: number;
-  checks: number;
-  resolution?: string;
-  timeline: string[];
-}
 
-export interface Notice {
-  id: string;
-  title: string;
-  body: string;
-  time: number;
-  read: boolean;
-  level: 'warning' | 'error' | 'info';
-  targetCardId?: string;
-  targetIssueId?: string;
+export interface CardInfo {
+  id: number;
+  cardUid: string;
+  studentId: number;
+  studentCode?: string | null;
+  studentName?: string | null;
+  /** PENDING | ISSUED | FAILED | UNKNOWN */
+  issuanceStatus: string;
+  /** ACTIVE | REVOKED | REPLACED */
+  managementStatus: string;
+  current?: boolean;
+  expiresOn?: string | null;
+  issuedAt?: string | null;
+  synced?: {
+    appletState?: string | number | null; pinTriesLeft?: number | null; pukTriesLeft?: number | null;
+    counter?: number | null; balanceVnd?: number | null; debtVnd?: number | null; at?: string | null;
+  } | null;
+  revocation?: { reason: RevokeReason; note?: string | null; revokedAt: string } | null;
+  settlement?: { required: boolean; settledAt?: string | null } | null;
+  createdAt?: string;
 }
+export interface CardOperation {
+  id: number;
+  cardId: number;
+  operationType: string;
+  /** PREPARED | IN_FLIGHT | SUCCEEDED | FAILED | UNKNOWN | RECONCILED */
+  status: string;
+  swHex?: string | null;
+  bookCopyCode?: string | null;
+  amountVnd?: number | null;
+  failureReason?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  createdAt?: string;
+}
+export const OP_LABEL: Record<string, string> = {
+  ISSUE_CARD: 'Phát hành thẻ', CHANGE_PIN: 'Đổi PIN', UNBLOCK: 'Mở khóa PIN', SET_INFO: 'Ghi hồ sơ lên thẻ', SET_PHOTO: 'Ghi ảnh lên thẻ',
+  BORROW: 'Mượn sách', RETURN: 'Trả sách', TOPUP: 'Nạp tiền', PAY_FINE: 'Nộp phạt', RENEW_CARD: 'Gia hạn thẻ', RENEW: 'Gia hạn thẻ',
+  COUNTER_GAP: 'Thiếu giao dịch trong sổ', COUNTER_REPLAY: 'Bộ đếm thẻ bị lặp', BALANCE_MISMATCH: 'Lệch số dư', DEBT_MISMATCH: 'Lệch số nợ',
+  BORROWED_MISMATCH: 'Lệch sách đang mượn', HISTORY_MISMATCH: 'Lệch lịch sử thẻ',
+};
+export const opLabel = (t: string): string => OP_LABEL[t] ?? t;
 
-export interface DashboardStats {
-  borrowsToday: number;
-  activeLoans: number;
-  overdueLoans: number;
-  reconOpen: number;
-  readers: number;
-  activeCards: number;
-  titles: number;
-  totalBalance: number;
-  totalDebt: number;
-  topUpToday: number;
-  finesToday: number;
-  blockedCards: number;
-}
-
-export interface EligibilityCheck {
-  label: string;
-  value: string;
-  passed: boolean;
-}
-export interface Eligibility {
-  checks: EligibilityCheck[];
-  eligible: boolean;
-  firstFailure?: string;
-}
-
-export interface ReturnQuote {
-  loan: Loan;
-  returnAt: number;
-  overdueMillis: number;
-  overdueDays: number;
-  fine: number;
-  fromBalance: number;
-  toDebt: number;
-  balanceBefore: number;
-  balanceAfter: number;
-  debtBefore: number;
-  debtAfter: number;
-}
-
-export interface CardProtectedData {
-  card: SmartCard;
-  books: BookCopy[];
-  readAt: number;
-}
-
-// ---- Backend thật: Đầu đọc ảo / phiên thẻ ----
 export interface VirtualReader {
   name: string;
   cardPresent: boolean;
@@ -286,13 +87,15 @@ export interface VirtualReader {
 }
 export interface ChipStatus {
   cardUid: string;
-  /** BLANK | ACTIVE | PIN_BLOCKED | DESTROYED (giữ nguyên chuỗi Backend). */
+  /** BLANK | ACTIVE | PIN_BLOCKED | DESTROYED */
   appletState: string;
   pinTriesLeft: number;
   pukTriesLeft: number;
   readAt?: string;
   cardId?: number | null;
   studentId?: number | null;
+  cardAuth?: CardAuth;
+  reconcileRequired?: boolean;
 }
 export interface CardSessionInfo {
   sessionId: string;
@@ -311,6 +114,24 @@ export interface CardProfile {
   source?: string;
   readAt?: string;
 }
+export interface ChipWallet {
+  cardId: number;
+  cardUid: string;
+  balanceVnd: number;
+  debtVnd: number;
+  borrowed: { copyCode: string; bookTitle?: string | null; borrowedAt?: string | null; dueAt: string; overdue: boolean }[];
+  history: { type: string; copyCode?: string | null; bookTitle?: string | null; at?: string | null; amountVnd: number }[];
+  readAt: string;
+}
+export interface ApduLogEntry {
+  at: string;
+  command: string;
+  ins: string;
+  sentLength: number;
+  receivedLength: number;
+  sw?: string | null;
+  durationMs: number;
+}
 export interface IssuedCard {
   operationId: number;
   operationStatus: string;
@@ -319,20 +140,153 @@ export interface IssuedCard {
   studentId: number;
   issuanceStatus: string;
   managementStatus?: string;
-  expiresOn?: string;
-  issuedAt?: string;
-  replayed: boolean;
-  chip?: { appletState?: string; pinTriesLeft?: number; pukTriesLeft?: number; readAt?: string } | null;
-}
-export interface Account {
-  id: number;
-  username: string;
-  role: 'ADMIN' | 'STUDENT';
-  status: string;
-  studentId?: number | null;
+  expiresOn?: string | null;
+  issuedAt?: string | null;
+  replayed?: boolean;
+  cardAuth?: CardAuth;
 }
 
-// ---- Kết quả thao tác ----
+// ---------------- Sách, mượn trả ----------------
+export type CopyStatus = 'AVAILABLE' | 'RESERVED' | 'BORROWED' | 'LOST' | 'DAMAGED';
+export const COPY_STATUS_LABEL: Record<CopyStatus, string> = {
+  AVAILABLE: 'Sẵn sàng', RESERVED: 'Đang giữ', BORROWED: 'Đang mượn', LOST: 'Thất lạc', DAMAGED: 'Hư hỏng',
+};
+export interface Book {
+  id: number;
+  isbn?: string | null;
+  title: string;
+  author?: string | null;
+  category?: string | null;
+  publisher?: string | null;
+  totalCopies: number;
+  availableCopies: number;
+}
+export interface BookCopy {
+  id: number;
+  bookId: number;
+  bookTitle: string;
+  copyCode: string;
+  status: CopyStatus;
+}
+export type LoanStatus = 'BORROWED' | 'OVERDUE' | 'RETURNED';
+export interface Loan {
+  id: number;
+  studentId: number;
+  studentCode: string;
+  studentName: string;
+  cardId: number;
+  cardRevoked: boolean;
+  bookId: number;
+  bookTitle: string;
+  copyId: number;
+  copyCode: string;
+  borrowedAt: string;
+  dueAt: string;
+  returnedAt?: string | null;
+  status: LoanStatus;
+  lateDays: number;
+  estimatedFineVnd: number;
+  fineVnd?: number | null;
+  returnedWithoutCard: boolean;
+  returnNote?: string | null;
+}
+export interface Precheck {
+  allowed: boolean;
+  checks: { code: string; passed: boolean; message: string }[];
+  student: { id: number; studentCode: string; fullName: string };
+  copy: BookCopy;
+  openLoans: number;
+  dueAtIfBorrowedNow: string;
+}
+
+// ---------------- Giao dịch, đối soát ----------------
+export type TxType = 'BORROW' | 'RETURN' | 'TOPUP' | 'PAY_FINE' | 'RENEW_CARD';
+export const TX_TYPES: TxType[] = ['BORROW', 'RETURN', 'TOPUP', 'PAY_FINE', 'RENEW_CARD'];
+export interface Transaction {
+  id: number;
+  operationId: number;
+  cardId: number;
+  cardUid: string;
+  studentId: number;
+  studentCode: string;
+  studentName: string;
+  type: TxType;
+  counter: number;
+  transactedAt: string;
+  amountVnd: number;
+  balanceAfterVnd: number;
+  debtAfterVnd: number;
+  copyCode?: string | null;
+  bookTitle?: string | null;
+  actorUsername?: string | null;
+  rebuilt: boolean;
+  reconciliationStatus: 'MATCHED' | 'GAP' | 'MISMATCHED';
+}
+export interface LoanTx { loan: Loan; transaction: Transaction }
+
+export interface DashboardData {
+  students: number;
+  activeCards: number;
+  books: number;
+  copies: Record<CopyStatus, number>;
+  openLoans: number;
+  overdueLoans: number;
+  unknownOperations: number;
+  openIssues: number;
+  today: { borrowed: number; returned: number; topupVnd: number; finePaidVnd: number };
+  generatedAt: string;
+}
+export interface ReconItem {
+  kind: 'OPERATION' | 'ISSUE';
+  id: number;
+  cardId: number;
+  cardUid: string;
+  cardRevoked: boolean;
+  studentId: number;
+  studentCode: string;
+  studentName: string;
+  type: string;
+  status: string;
+  message?: string | null;
+  copyCode?: string | null;
+  amountVnd?: number | null;
+  operationId?: number | null;
+  createdAt: string;
+  action: 'RECONCILE' | 'CLOSE' | 'RESOLVE';
+}
+export interface ReconcileResult {
+  operationId: number;
+  operationType: string;
+  operationStatus: string;
+  applied: boolean;
+  transaction?: Transaction | null;
+}
+export interface CardCheck {
+  cardId: number;
+  matched: boolean;
+  differences: { type: string; chip?: string | null; database?: string | null; issueId?: number | null }[];
+  checkedAt: string;
+}
+
+// ---------------- Cổng sinh viên ----------------
+export interface Overview {
+  student: { id: number; studentCode: string; fullName: string; classDepartment?: string | null };
+  card: { id: number; cardUid: string; issuanceStatus: string; appletState?: string | null; expiresOn?: string | null } | null;
+  borrowedCount: number;
+  nearestDueAt?: string | null;
+  balanceVnd: number;
+  debtVnd: number;
+  warnings: string[];
+  lastSyncedAt?: string | null;
+}
+export interface MyWallet { cardId: number | null; balanceVnd: number; debtVnd: number; lastSyncedAt?: string | null }
+export interface Synced<T> { lastSyncedAt?: string | null; items: T[] }
+export interface CardRead {
+  profile: CardProfile;
+  photo?: { contentType: string; base64: string; sizeBytes: number } | null;
+}
+
+// ---------------- Kết quả lời gọi ----------------
 export interface PageInfo {
   number: number;
   size: number;
@@ -352,33 +306,11 @@ export interface Fail {
   fieldErrors?: Record<string, string>;
   triesLeft?: number;
   details?: Record<string, unknown>;
-  /** Dữ liệu đi kèm khi lỗi (vd: giao dịch chờ đối soát). */
-  data?: unknown;
 }
 export type Result<T> = Ok<T> | Fail;
 
 export const ok = <T>(data: T, page?: PageInfo): Ok<T> => ({ ok: true, data, page });
-export const fail = (code: string, message: string, extra: Partial<Fail> = {}): Fail => ({
-  ok: false,
-  code,
-  message,
-  ...extra,
-});
+export const fail = (code: string, message: string, extra: Partial<Fail> = {}): Fail => ({ ok: false, code, message, ...extra });
 
-/** Mã lỗi nội bộ của Chế độ Demo (khớp model/Result.java). */
-export const ERR = {
-  INVALID: 'INVALID',
-  NOT_FOUND: 'NOT_FOUND',
-  NOT_ELIGIBLE: 'NOT_ELIGIBLE',
-  CARD_STATE: 'CARD_STATE',
-  WRONG_PIN: 'WRONG_PIN',
-  WRONG_PUK: 'WRONG_PUK',
-  PIN_BLOCKED: 'PIN_BLOCKED',
-  CARD_CANCELLED: 'CARD_CANCELLED',
-  AUTH_REQUIRED: 'AUTH_REQUIRED',
-  NO_RESPONSE: 'NO_RESPONSE',
-  UNKNOWN_RESULT: 'UNKNOWN_RESULT',
-  LOGIN: 'LOGIN',
-  NETWORK: 'NETWORK',
-  BAD_RESPONSE: 'BAD_RESPONSE',
-} as const;
+/** Mã lỗi phát sinh ở phía web (không phải từ Backend). */
+export const ERR = { NETWORK: 'NETWORK', CLIENT_TIMEOUT: 'CLIENT_TIMEOUT', BAD_RESPONSE: 'BAD_RESPONSE' } as const;

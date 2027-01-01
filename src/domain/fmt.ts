@@ -26,9 +26,10 @@ export function dateTime(ms: number | undefined | null): string {
   return `${date(ms)} ${time(ms)}`;
 }
 
-/** ISO (yyyy-MM-dd hoặc Instant) → dd/MM/yyyy [HH:mm]. */
+/** yyyy-MM-dd → dd/MM/yyyy; thời điểm ISO thì lấy ngày theo giờ của máy. */
 export function isoDate(iso: string | undefined | null): string {
   if (!iso) return '—';
+  if (iso.includes('T')) return date(Date.parse(iso));
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
 }
@@ -48,22 +49,21 @@ export function parseVnDate(s: string): string | null {
   return `${y}-${pad(mo)}-${pad(d)}`;
 }
 
-export function counter(n: number): string {
-  return pad(n, 4);
+/** HH:mm:ss.SSS cho bảng log APDU. */
+export function clock(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${time(d.getTime())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+}
+
+/** Ngày hôm nay (cộng thêm số năm) theo giờ của máy, dạng yyyy-MM-dd. */
+export function todayIso(addYears = 0): string {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() + addYears);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 export function bytes(n: number): string {
   return n >= 1024 ? `${(n / 1024).toFixed(1).replace('.', ',')} KB` : `${n} B`;
-}
-
-/** Bỏ dấu + chữ thường, dùng cho tìm kiếm. */
-export function fold(s: string | undefined | null): string {
-  return (s ?? '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase();
 }
 
 export function initials(name: string | undefined | null): string {
@@ -73,10 +73,10 @@ export function initials(name: string | undefined | null): string {
   return (p[p.length - 2].slice(0, 1) + p[p.length - 1].slice(0, 1)).toUpperCase();
 }
 
-/** Số ngày/giờ còn lại hoặc quá hạn, dạng "còn 3 ngày" / "quá 6 ngày". */
-export function dueText(dueAt: number, now = Date.now()): string {
-  const diff = dueAt - now;
+/** "còn 3 ngày" / "quá hạn 6 ngày". */
+export function dueText(dueIso: string, now = Date.now()): string {
+  const diff = Date.parse(dueIso) - now;
   const days = Math.floor(Math.abs(diff) / DAY);
-  if (diff >= 0) return days === 0 ? 'hết hạn hôm nay' : `còn ${days} ngày`;
-  return days === 0 ? 'quá hạn hôm nay' : `quá hạn ${days} ngày`;
+  if (diff >= 0) return days === 0 ? 'hết hạn trong 24 giờ tới' : `còn ${days} ngày`;
+  return days === 0 ? 'vừa quá hạn' : `quá hạn ${days} ngày`;
 }

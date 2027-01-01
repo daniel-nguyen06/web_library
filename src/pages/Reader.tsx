@@ -1,22 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { demoBackend } from '../demo/backend';
+import { Link } from 'react-router-dom';
 import * as F from '../domain/fmt';
 import { preparePhoto, type PreparedPhoto } from '../domain/photo';
 import { isValidPin, isValidPuk } from '../domain/rules';
-import { ERR, type CardProtectedData, type Fail, type SmartCard } from '../domain/types';
-import { useApp } from '../state/app';
+import type { Fail } from '../domain/types';
 import { useReader } from '../state/reader';
-import { CardPicker, CardPill, SmartCardView } from '../ui/domain';
 import {
-  Button, DataTable, Empty, FailNote, KV, Modal, Note, PageHeader, Panel, Pill, SecretField, TextField, useToast,
+  Button, Empty, ErrorBox, FailNote, KV, Modal, Note, PageHeader, Panel, Pill, SecretField, TextField, useToast,
 } from '../ui/kit';
-import { usePinGate } from '../ui/PinGate';
-
-export function ReaderPage() {
-  const { mode } = useApp();
-  return mode === 'real' ? <RealReader /> : <DemoReader />;
-}
 
 const APPLET: Record<string, { label: string; tone: 'green' | 'amber' | 'red' | 'gray' }> = {
   BLANK: { label: 'Thẻ trắng (BLANK)', tone: 'gray' },
@@ -28,12 +19,14 @@ const APPLET: Record<string, { label: string; tone: 'green' | 'amber' | 'red' | 
 // ======================================================================
 // Backend thật: Virtual Reader + Card Session
 // ======================================================================
-function RealReader() {
+export function ReaderPage() {
   const r = useReader();
   const toast = useToast();
   const [modal, setModal] = useState<null | 'pin' | 'change' | 'unblock' | 'profile' | 'photo'>(null);
 
-  useEffect(() => { if (!r.readers) void r.loadReaders(); }, [r]);
+  // Tải một lần khi mở trang; lỗi thì dừng, người dùng bấm Thử lại.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!r.readers) void r.loadReaders(); }, []);
 
   const connected = r.phase === 'connected' && r.session && r.chip;
   const chip = r.chip;
@@ -47,7 +40,7 @@ function RealReader() {
         <div>
           <Panel title={<><span className={`led ${led}`} aria-hidden="true" />Đầu đọc</>}
             actions={<Button onClick={() => void r.loadReaders()} disabled={r.busy}>Tải lại danh sách</Button>}>
-            {r.readersError && <FailNote error={r.readersError} />}
+            {r.readersError && <ErrorBox error={r.readersError} onRetry={() => void r.loadReaders()} />}
             {r.readers && r.readers.length === 0 && <Empty title="Backend chưa cấu hình đầu đọc ảo" />}
             {r.readers && r.readers.length > 0 && (
               <div className="stack" role="radiogroup" aria-label="Chọn đầu đọc">
@@ -310,94 +303,3 @@ function PhotoModal({ onClose }: { onClose: () => void }) {
     </Modal>
   );
 }
-
-// ======================================================================
-// Chế độ Demo
-// ======================================================================
-function DemoReader() {
-  const nav = useNavigate();
-  const pin = usePinGate();
-  const [picked, setPicked] = useState<SmartCard | null>(null);
-  const [inserted, setInserted] = useState<SmartCard | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<Fail | null>(null);
-  const [prot, setProt] = useState<CardProtectedData | null>(null);
-
-  const insert = async (c: SmartCard) => {
-    setBusy(true); setErr(null); setProt(null);
-    await new Promise((r) => setTimeout(r, 450));
-    const r = demoBackend.readInsertedCard(c.id);
-    setBusy(false);
-    if (r.ok) setInserted(r.data); else { setErr(r); setInserted(null); }
-  };
-  const eject = () => { setInserted(null); setProt(null); setErr(null); setPicked(null); };
-  const unlock = async () => {
-    if (!inserted) return;
-    const t = await pin.ask(inserted.id, 'Xác thực PIN để xem dữ liệu trên thẻ');
-    if (!t) return;
-    setBusy(true);
-    await new Promise((r) => setTimeout(r, 300));
-    const r = demoBackend.readProtectedData(inserted.id, t);
-    setBusy(false);
-    if (r.ok) { setProt(r.data); setInserted(r.data.card); } else setErr(r);
-  };
-
-  const c = inserted;
-  return (
-    <>
-      <PageHeader title="Đầu đọc thẻ" subtitle="Đầu đọc ảo (Chế độ Demo): chọn một thẻ mẫu để cắm vào." />
-      <div className="grid grid-main">
-        <div>
-          {!c ? (
-            <Panel title="Chọn thẻ để cắm vào đầu đọc">
-              <CardPicker value={picked?.id} onPick={setPicked} />
-              <div className="row" style={{ marginTop: 12 }}><Button variant="primary" busy={busy} disabled={!picked} onClick={() => picked && void insert(picked)}>Cắm thẻ</Button></div>
-              {err && <FailNote error={err} />}
-            </Panel>
-          ) : (
-            <>
-              <Panel title="Thẻ trong đầu đọc" actions={<Button variant="danger" onClick={eject}>Rút thẻ</Button>}>
-                <SmartCardView card={c} />
-              </Panel>
-              <Panel title="JAVA CARD · GET_STATUS">
-                <KV rows={[['Số thẻ', <span className="mono">{c.cardNo}</span>], ['Trạng thái', <CardPill status={c.status} />], ['PIN còn lại', `${c.pinTriesLeft}/3`], ['PUK còn lại', `${c.pukTriesLeft}/5`]]} />
-              </Panel>
-              <Panel title="BACKEND · MYSQL">
-                <KV rows={[['Họ tên', c.holderName ?? '—'], ['MSSV', c.studentCode ?? '—'], ['Lần đồng bộ', F.dateTime(c.lastSyncAt)]]} />
-              </Panel>
-              <Panel title="TRÊN THẺ · ĐỌC SAU XÁC THỰC PIN" actions={!prot && c.status === 'ACTIVE' ? <Button variant="primary" busy={busy} onClick={() => void unlock()}>Xác thực PIN</Button> : undefined}>
-                {err && <FailNote error={err} />}
-                {c.status === 'UNISSUED' && <Note tone="blue" title="Thẻ trắng"><Button variant="primary" onClick={() => nav('/cards/issue?card=' + c.id)}>Phát hành thẻ này</Button></Note>}
-                {c.status === 'PIN_BLOCKED' && <Note tone="amber" title="PIN đã bị khóa"><Button variant="primary" onClick={() => nav('/cards/' + c.id)}>Mở khóa bằng PUK</Button></Note>}
-                {c.status === 'ACTIVE' && !prot && <Note tone="gray" title="Đang khóa">Cần PIN của chủ thẻ để xem sách đang mượn, số dư và nợ trên chip.</Note>}
-                {['EXPIRED', 'REVOKED', 'CANCELLED'].includes(c.status) && <Note tone="red">Thẻ ở trạng thái "{c.status}" — chỉ xem chi tiết hoặc xử lý ở trang thẻ.</Note>}
-                {prot && (
-                  <>
-                    <KV rows={[['Số dư', F.money(prot.card.balance)], ['Nợ phạt', F.money(prot.card.debt)], ['Bộ đếm giao dịch', F.counter(prot.card.counter)], ['Hạn thẻ', F.date(prot.card.expiresAt)]]} />
-                    <h3 style={{ margin: '14px 0 8px' }}>Sách đang mượn trên thẻ ({prot.books.length}/5)</h3>
-                    {prot.books.length ? <DataTable caption="Sách trên thẻ" rows={prot.books} rowKey={(b) => b.id} columns={[{ key: 'i', header: 'Mã', render: (b) => <span className="mono">{b.id}</span> }, { key: 't', header: 'Sách', render: (b) => b.bookTitle }]} /> : <Empty title="Không mượn sách nào" />}
-                  </>
-                )}
-              </Panel>
-            </>
-          )}
-        </div>
-        <div>
-          <Panel title="Thao tác nhanh">
-            <div className="stack">
-              <Button disabled={!c} onClick={() => c && nav('/borrow?card=' + c.id)}>Mượn sách</Button>
-              <Button disabled={!c} onClick={() => c && nav('/return?card=' + c.id)}>Trả sách</Button>
-              <Button disabled={!c} onClick={() => c && nav('/finance?card=' + c.id)}>Nạp tiền / Thanh toán phạt</Button>
-              <Button disabled={!c} onClick={() => c && nav('/cards/' + c.id)}>Chi tiết thẻ</Button>
-              {c && c.counter !== c.journalCounter && <Note tone="red" title="Lệch bộ đếm"><Link to="/reconciliation">Mở trung tâm đối soát</Link></Note>}
-            </div>
-          </Panel>
-          <Note tone="gray">Chế độ Demo không dùng thẻ thật và không có APDU. PIN demo của mọi thẻ: <span className="mono">1234</span>.</Note>
-        </div>
-      </div>
-      {pin.dialog}
-    </>
-  );
-}
-
-export { ERR };

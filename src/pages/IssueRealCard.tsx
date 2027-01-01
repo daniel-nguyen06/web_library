@@ -42,7 +42,8 @@ export function IssueRealCard() {
   const [opId, setOpId] = useState<number | null>(null);
   const key = useRef(uuid());
 
-  useEffect(() => { if (!rd.readers) void rd.loadReaders(); }, [rd]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!rd.readers) void rd.loadReaders(); }, []);
 
   const blank = rd.chip?.appletState === 'BLANK';
   const today = new Date().toISOString().slice(0, 10);
@@ -100,7 +101,7 @@ export function IssueRealCard() {
         <div className="grid grid-main">
           <div>
             <Panel title="1 · Thẻ trắng trong đầu đọc ảo" actions={<Link to="/reader">Mở trang đầu đọc</Link>}>
-              {!rd.readers && <Loading />}
+              {rd.readersError ? <ErrorBox error={rd.readersError} onRetry={() => void rd.loadReaders()} /> : !rd.readers && <Loading />}
               {rd.readers && (
                 <div className="stack">
                   {rd.readers.map((d) => (

@@ -1,19 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { demoStore } from '../demo/store';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Fail, Result } from '../domain/types';
-
-/** Đăng ký theo dõi thay đổi của kho demo; trả về số phiên bản để tính lại dữ liệu. */
-export function useDemoVersion(): number {
-  const s = demoStore();
-  return useSyncExternalStore(s.subscribe, s.getVersion);
-}
-
-/** Đọc dữ liệu demo (đồng bộ) và tự tính lại khi kho thay đổi. */
-export function useDemo<T>(fn: () => Result<T>, deps: unknown[] = []): Result<T> {
-  const v = useDemoVersion();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(fn, [v, ...deps]);
-}
 
 export interface AsyncState<T> {
   data?: T;
@@ -23,18 +9,22 @@ export interface AsyncState<T> {
   page?: { number: number; size: number; totalElements: number; totalPages: number };
 }
 
-/** Gọi API bất đồng bộ; bỏ qua kết quả cũ khi deps đổi. */
-export function useAsync<T>(fn: () => Promise<Result<T>>, deps: unknown[]): AsyncState<T> {
+/** Gọi API bất đồng bộ; bỏ qua kết quả cũ khi deps đổi. Chỉ giữ dữ liệu cũ trên màn hình khi tải lại hoặc khi `keep` (danh sách có lọc/phân trang). */
+export function useAsync<T>(fn: () => Promise<Result<T>>, deps: unknown[], keep = false): AsyncState<T> {
   const [state, setState] = useState<{ data?: T; error?: Fail; loading: boolean; page?: AsyncState<T>['page'] }>({ loading: true });
   const [tick, setTick] = useState(0);
   const seq = useRef(0);
+  const lastTick = useRef(0);
   useEffect(() => {
     const my = ++seq.current;
-    setState((s) => ({ ...s, loading: true, error: undefined }));
+    const isReload = lastTick.current !== tick;
+    lastTick.current = tick;
+    setState((s) => (keep || isReload ? { ...s, loading: true, error: undefined } : { loading: true }));
     fn().then((r) => {
       if (my !== seq.current) return;
       setState(r.ok ? { data: r.data, loading: false, page: r.page } : { error: r, loading: false });
     });
+    return () => { seq.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);

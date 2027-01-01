@@ -51,7 +51,7 @@ const SESSION_FATAL = new Set([
  * một phiên, một request tại một thời điểm, không polling, không tự thử lại; DELETE khi rút thẻ/đăng xuất.
  */
 export function ReaderProvider({ children }: { children: ReactNode }) {
-  const { mode, user, onBeforeLogout } = useApp();
+  const { user, onReset } = useApp();
   const [readers, setReaders] = useState<VirtualReader[] | null>(null);
   const [readersError, setReadersError] = useState<Fail | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -65,6 +65,7 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
 
   const sessionRef = useRef<ReaderSession | null>(null);
   const busyRef = useRef(false);
+  const loadingRef = useRef(false);
   sessionRef.current = session;
 
   const dropSession = useCallback((f: Fail | null, nextPhase: ReaderPhase = 'error') => {
@@ -86,23 +87,24 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Đăng xuất / chuyển sang Demo: DELETE phiên TRƯỚC khi credentials bị xóa.
-  useEffect(() => onBeforeLogout(async (auth) => {
+  // Đăng xuất hoặc 401: xóa ngay mọi dữ liệu thẻ; gửi đóng phiên nhưng không chờ.
+  useEffect(() => onReset((auth) => {
     const s = sessionRef.current;
-    if (s && auth) await api.closeCardSession(s.sessionId, auth);
-    setSession(null); setChip(null); setPinVerified(false); setProfile(null); setPhase('idle'); setError(null);
-    setReaders(null); setSelected(null);
-  }), [onBeforeLogout]);
+    if (s && auth) void api.closeCardSession(s.sessionId, auth);
+    sessionRef.current = null;
+    dropSession(null, 'idle');
+    setReaders(null); setReadersError(null); setSelected(null);
+  }), [onReset, dropSession]);
 
-  // Đóng tab: cố gắng đóng phiên (best-effort, không đảm bảo).
+  // Đóng tab: cố gắng đóng phiên (không đảm bảo; Backend tự đóng sau 2 phút).
   useEffect(() => {
     const h = () => {
       const s = sessionRef.current;
-      if (s && mode === 'real') void api.closeCardSession(s.sessionId);
+      if (s && !busyRef.current) void api.closeCardSession(s.sessionId);
     };
     window.addEventListener('pagehide', h);
     return () => window.removeEventListener('pagehide', h);
-  }, [mode]);
+  }, []);
 
   const handleFail = useCallback(<T,>(r: Result<T>): Result<T> => {
     if (r.ok) return r;
@@ -112,14 +114,17 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
   }, [dropSession]);
 
   const loadReaders = useCallback(async () => {
-    if (mode !== 'real' || !user) return;
+    if (!user || loadingRef.current) return;
+    loadingRef.current = true;
+    setReadersError(null);
     const r = await api.virtualReaders();
+    loadingRef.current = false;
     if (r.ok) {
       setReaders(r.data);
       setReadersError(null);
       setSelected((cur) => cur ?? r.data.find((x) => x.configured)?.name ?? r.data[0]?.name ?? null);
     } else setReadersError(r);
-  }, [mode, user]);
+  }, [user]);
 
   const insert = useCallback(async (): Promise<Result<ReaderSession>> => {
     if (sessionRef.current) return fail('SESSION_OPEN', 'Đã có một phiên thẻ đang mở. Rút thẻ trước.');

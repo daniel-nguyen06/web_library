@@ -1,12 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
+import { isUnknown } from '../api/outcome';
 import * as api from '../api/real';
-import { demoBackend } from '../demo/backend';
 import * as F from '../domain/fmt';
-import { ERR, ok, type DemoReader, type DemoReaderView, type Fail, type Student } from '../domain/types';
-import { useApp } from '../state/app';
-import { useAsync, useDebounced, useDemo } from '../state/hooks';
-import { CardPill, SmartCardView, TxStatusPill, TxTypeLabel } from '../ui/domain';
+import type { Fail, Student } from '../domain/types';
+import { useAsync, useDebounced } from '../state/hooks';
 import {
   Avatar, Button, Chips, DataTable, Empty, ErrorBox, FailNote, KV, Loading, Note, PageHeader, Pager, Panel,
   Pill, SearchBox, TextField, useToast,
@@ -16,11 +14,6 @@ import {
 // Danh sách
 // ======================================================================
 export function StudentList() {
-  const { mode } = useApp();
-  return mode === 'real' ? <RealStudentList /> : <DemoStudentList />;
-}
-
-function RealStudentList() {
   const nav = useNavigate();
   const [kw, setKw] = useState('');
   const [dept, setDept] = useState('');
@@ -33,7 +26,7 @@ function RealStudentList() {
 
   const q = useAsync(
     () => api.searchStudents({ keyword: dkw, classDepartment: ddept, hasAccount: acc === 'all' ? null : acc === 'yes', page, size: 20, sort }),
-    [dkw, ddept, acc, sort, page],
+    [dkw, ddept, acc, sort, page], true,
   );
 
   return (
@@ -70,43 +63,10 @@ function RealStudentList() {
   );
 }
 
-function DemoStudentList() {
-  const nav = useNavigate();
-  const [kw, setKw] = useState('');
-  const [f, setF] = useState<'all' | 'card' | 'nocard'>('all');
-  const r = useDemo(() => demoBackend.listReaders(kw, f), [kw, f]);
-  return (
-    <>
-      <PageHeader title="Sinh viên" subtitle="Dữ liệu mô phỏng." actions={<Button variant="primary" onClick={() => nav('/students/new')}>+ Thêm sinh viên</Button>} />
-      <div className="toolbar">
-        <div className="grow"><SearchBox value={kw} onChange={setKw} placeholder="Tìm theo MSSV, họ tên, số thẻ…" /></div>
-        <Chips label="Thẻ" value={f} onChange={setF} options={[{ value: 'all', label: 'Tất cả' }, { value: 'card', label: 'Có thẻ' }, { value: 'nocard', label: 'Chưa có thẻ' }]} />
-      </div>
-      {r.ok && r.data.length ? (
-        <DataTable
-          caption="Danh sách sinh viên" rows={r.data} rowKey={(s) => s.id} onRowClick={(s) => nav(`/students/${s.id}`)}
-          columns={[
-            { key: 'n', header: 'Sinh viên', render: (s) => <div className="cell-main"><Avatar text={F.initials(s.fullName)} /><div><strong>{s.fullName}</strong><small>{s.studentCode}</small></div></div> },
-            { key: 'f', header: 'Khoa', render: (s) => s.faculty },
-            { key: 'l', header: 'Đang mượn', render: (s) => s.activeLoans },
-            { key: 'd', header: 'Nợ phạt', align: 'right', render: (s) => (s.debt ? <span className="tone-red">{F.money(s.debt)}</span> : '—') },
-            { key: 'c', header: 'Thẻ', render: (s) => (s.cardStatus ? <CardPill status={s.cardStatus} /> : <Pill>Chưa có thẻ</Pill>) },
-          ]}
-        />
-      ) : <Empty title="Không có sinh viên phù hợp" />}
-    </>
-  );
-}
-
 // ======================================================================
 // Chi tiết
 // ======================================================================
 export function StudentDetail() {
-  const { mode } = useApp();
-  return mode === 'real' ? <RealStudentDetail /> : <DemoStudentDetail />;
-}
-
-function RealStudentDetail() {
   const { id } = useParams();
   const nav = useNavigate();
   const sid = Number(id);
@@ -141,57 +101,10 @@ function RealStudentDetail() {
   );
 }
 
-function DemoStudentDetail() {
-  const { id = '' } = useParams();
-  const nav = useNavigate();
-  const r = useDemo(() => demoBackend.getReader(id), [id]);
-  const card = useDemo(() => demoBackend.cardOfReader(id), [id]);
-  const active = useDemo(() => demoBackend.loansOfReader(id, true), [id]);
-  const hist = useDemo(() => demoBackend.loansOfReader(id, false), [id]);
-  const tx = useDemo(() => (card.ok ? demoBackend.journal('all', card.data.id) : demoBackend.journal('none', '__none__')), [card.ok && card.data.id]);
-  if (!r.ok) return <ErrorBox error={r} />;
-  const s = r.data;
-  return (
-    <>
-      <PageHeader title={s.fullName} subtitle={<>MSSV <span className="mono">{s.studentCode}</span> · {s.faculty} · {s.cohort}</>} back={{ to: '/students', label: 'Danh sách sinh viên' }}
-        actions={<><Button onClick={() => nav(`/students/${s.id}/edit`)}>Sửa hồ sơ</Button>{!s.cardId && <Button variant="primary" onClick={() => nav(`/cards/issue?reader=${s.id}`)}>Phát hành thẻ</Button>}</>} />
-      <div className="grid grid-2">
-        <Panel title="Hồ sơ"><KV rows={[['Email', s.email], ['Điện thoại', s.phone], ['Khoa', s.faculty], ['Khóa', s.cohort]]} /></Panel>
-        <Panel title="Thẻ thư viện" actions={card.ok ? <Link to={`/cards/${card.data.id}`}>Chi tiết thẻ</Link> : undefined}>
-          {card.ok ? <div className="stack"><SmartCardView card={card.data} /><div className="row"><CardPill status={card.data.status} /><span>Số dư {F.money(card.data.balance)}</span><span className={card.data.debt ? 'tone-red' : ''}>Nợ {F.money(card.data.debt)}</span></div></div> : <Empty title="Chưa có thẻ" />}
-        </Panel>
-      </div>
-      <Panel title={`Đang mượn (${active.ok ? active.data.length : 0})`}>
-        {active.ok && active.data.length ? <DataTable caption="Đang mượn" rows={active.data} rowKey={(l) => l.id} onRowClick={(l) => nav(`/loans/${l.id}`)} columns={[
-          { key: 'b', header: 'Sách', render: (l) => l.bookTitle }, { key: 'd', header: 'Hạn trả', render: (l) => F.date(l.dueAt) },
-          { key: 's', header: 'Tình trạng', render: (l) => <Pill tone={l.dueAt < Date.now() ? 'red' : 'green'}>{F.dueText(l.dueAt)}</Pill> },
-        ]} /> : <Empty title="Không có sách đang mượn" />}
-      </Panel>
-      <Panel title={`Đã trả (${hist.ok ? hist.data.length : 0})`}>
-        {hist.ok && hist.data.length ? <DataTable caption="Đã trả" rows={hist.data} rowKey={(l) => l.id} onRowClick={(l) => nav(`/loans/${l.id}`)} columns={[
-          { key: 'b', header: 'Sách', render: (l) => l.bookTitle }, { key: 'd', header: 'Ngày trả', render: (l) => F.date(l.returnedAt) },
-          { key: 'f', header: 'Phạt', align: 'right', render: (l) => (l.fine ? F.money(l.fine) : '—') },
-        ]} /> : <Empty title="Chưa trả sách nào" />}
-      </Panel>
-      <Panel title="Giao dịch của thẻ">
-        {tx.ok && tx.data.length ? <DataTable caption="Giao dịch" rows={tx.data.slice(0, 8)} rowKey={(t) => t.id} onRowClick={(t) => nav(`/transactions/${encodeURIComponent(t.id)}`)} columns={[
-          { key: 'i', header: 'Mã', render: (t) => <span className="mono">{t.id}</span> }, { key: 't', header: 'Loại', render: (t) => <TxTypeLabel type={t.type} /> },
-          { key: 'w', header: 'Thời gian', render: (t) => F.dateTime(t.time) }, { key: 's', header: 'Trạng thái', render: (t) => <TxStatusPill status={t.status} /> },
-        ]} /> : <Empty title="Chưa có giao dịch" />}
-      </Panel>
-    </>
-  );
-}
-
 // ======================================================================
 // Form thêm / sửa
 // ======================================================================
 export function StudentForm() {
-  const { mode } = useApp();
-  return mode === 'real' ? <RealStudentForm /> : <DemoStudentForm />;
-}
-
-function RealStudentForm() {
   const { id } = useParams();
   const editing = !!id;
   const nav = useNavigate();
@@ -264,41 +177,8 @@ function RealStudentForm() {
   );
 }
 
-function DemoStudentForm() {
-  const { id } = useParams();
-  const nav = useNavigate();
-  const toast = useToast();
-  const existing = useDemo<DemoReaderView | null>(() => (id ? demoBackend.getReader(id) : ok(null)), [id]);
-  const init: Partial<DemoReader> = existing.ok && existing.data ? existing.data : {};
-  const [v, setV] = useState({ studentCode: init.studentCode ?? '', fullName: init.fullName ?? '', email: init.email ?? '', phone: init.phone ?? '', faculty: init.faculty ?? '', cohort: init.cohort ?? '' });
-  const [err, setErr] = useState<string | null>(null);
-  const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV((x) => ({ ...x, [k]: e.target.value }));
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const r = demoBackend.saveReader({ ...v, id });
-    if (r.ok) { toast('Đã lưu.'); nav(`/students/${r.data.id}`); } else setErr(r.message);
-  };
-  return (
-    <>
-      <PageHeader title={id ? 'Sửa sinh viên' : 'Thêm sinh viên'} back={{ to: '/students', label: 'Quay lại' }} />
-      <form className="panel" onSubmit={submit} style={{ maxWidth: 760 }}>
-        <div className="form-grid">
-          <TextField label="MSSV (8 chữ số)" value={v.studentCode} onChange={set('studentCode')} />
-          <TextField label="Họ tên" value={v.fullName} onChange={set('fullName')} />
-          <TextField label="Email" value={v.email} onChange={set('email')} />
-          <TextField label="Điện thoại" value={v.phone} onChange={set('phone')} />
-          <TextField label="Khoa" value={v.faculty} onChange={set('faculty')} />
-          <TextField label="Khóa" value={v.cohort} onChange={set('cohort')} />
-        </div>
-        {err && <Note tone="red">{err}</Note>}
-        <div className="row"><Button variant="primary" type="submit">Lưu</Button><Button onClick={() => nav(-1)}>Hủy</Button></div>
-      </form>
-    </>
-  );
-}
-
 // ======================================================================
-// Cấp tài khoản STUDENT (Backend thật)
+// Cấp tài khoản STUDENT
 // ======================================================================
 export function StudentAccount() {
   const { id } = useParams();
@@ -331,7 +211,7 @@ export function StudentAccount() {
     setPw(''); setPw2('');
     setBusy(false);
     if (r.ok) { setDone(r.data); return; }
-    if (r.code === ERR.NETWORK || r.code === ERR.BAD_RESPONSE || (r.httpStatus ?? 0) >= 500) { setUnsure(true); return; }
+    if (isUnknown(r)) { setUnsure(true); return; }
     setFail(r);
     if (r.fieldErrors) setErrs(r.fieldErrors);
   };

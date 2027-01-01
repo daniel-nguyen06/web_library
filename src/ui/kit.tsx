@@ -4,7 +4,7 @@ import {
   type TextareaHTMLAttributes,
 } from 'react';
 import { Link } from 'react-router-dom';
-import { ERR, type Fail } from '../domain/types';
+import type { Fail } from '../domain/types';
 
 // ============================== Layout blocks ==============================
 
@@ -101,16 +101,6 @@ export function ErrorBox({ error, onRetry }: { error: Fail; onRetry?: () => void
   );
 }
 
-/** Banner báo trang dùng dữ liệu mô phỏng khi đang nối Backend thật. */
-export function SimBanner() {
-  return (
-    <div className="sim-banner" role="note">
-      <strong>CHẾ ĐỘ MÔ PHỎNG</strong>
-      Mục này chưa có API trên Backend nên dùng dữ liệu mẫu trong trình duyệt. Thay đổi ở đây không được gửi lên Backend thật.
-    </div>
-  );
-}
-
 // ============================== Form controls ==============================
 
 export function Button({ variant = 'default', busy, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'default' | 'primary' | 'danger' | 'ghost'; busy?: boolean }) {
@@ -157,7 +147,7 @@ export function SelectField({ label, error, hint, children, ...rest }: SelectHTM
   );
 }
 
-/** Ô nhập số (PIN/PUK): chỉ nhận chữ số, ẩn giá trị, không tự điền, không gợi ý. */
+/** Ô nhập PIN: chỉ nhận chữ số, ẩn giá trị, không tự điền, không gợi ý. */
 export function SecretField({ label, value, onChange, max, error, hint, autoFocus }: {
   label: string; value: string; onChange: (v: string) => void; max: number; error?: string; hint?: ReactNode; autoFocus?: boolean;
 }) {
@@ -313,9 +303,22 @@ export function useConfirm() {
   return { ask, dialog };
 }
 
-/** Hiển thị lỗi theo mã (Fail) dưới dạng Note đỏ. */
-export function FailNote({ error }: { error: Fail | null | undefined }) {
+const FIELD_LABEL: Record<string, string> = {
+  studentCode: 'MSSV', fullName: 'Họ tên', dateOfBirth: 'Ngày sinh', classDepartment: 'Lớp / khoa', avatarUrl: 'Ảnh đại diện',
+  expiresOn: 'Ngày hết hạn', pin: 'PIN', oldPin: 'PIN hiện tại', newPin: 'PIN mới', note: 'Ghi chú', amountVnd: 'Số tiền',
+  copyCode: 'Mã bản sách', title: 'Tên sách', author: 'Tác giả', category: 'Thể loại', publisher: 'Nhà xuất bản', isbn: 'ISBN',
+  quantity: 'Số bản', username: 'Tên đăng nhập', password: 'Mật khẩu', profile: 'Hồ sơ',
+};
+
+/** Thất bại chắc chắn: nêu lý do, số lần thử còn lại và các trường sai. Kết quả chưa xác định dùng UnknownNote. */
+export function FailNote({ error, children }: { error: Fail | null | undefined; children?: ReactNode }) {
   if (!error) return null;
-  const unknown = error.code === ERR.UNKNOWN_RESULT || /UNKNOWN/.test(error.code);
-  return <Note tone={unknown ? 'amber' : 'red'} title={unknown ? 'Kết quả chưa xác định' : 'Không thực hiện được'}>{error.message}</Note>;
+  return (
+    <Note tone="red" title="Không thực hiện được">
+      {error.message}
+      {error.code === 'CARD_PIN_INCORRECT' && error.triesLeft !== undefined && ` Còn ${error.triesLeft} lần thử.`}
+      {error.fieldErrors && <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{Object.entries(error.fieldErrors).map(([k, v]) => <li key={k}>{FIELD_LABEL[k] ?? k}: {v}</li>)}</ul>}
+      {children}
+    </Note>
+  );
 }
