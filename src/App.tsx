@@ -13,6 +13,7 @@ import { FinancePage } from './pages/Finance';
 import { IssueCard } from './pages/IssueCard';
 import { LoanDetail, LoanList } from './pages/Loans';
 import { Login } from './pages/Login';
+import { MyCard, MyHome, MyLoans, MyPin, MyWalletPage } from './pages/Me';
 import { ReaderPage } from './pages/Reader';
 import { ReconciliationPage } from './pages/Reconciliation';
 import { StudentAccount, StudentDetail, StudentForm, StudentList } from './pages/Students';
@@ -63,7 +64,13 @@ export default function App() {
                 <Route path="cards/:id" element={<CardDetail />} />
               </Route>
               <Route path="me" element={<Guard role="STUDENT" />}>
-                <Route index element={<p>Cổng sinh viên</p>} />
+                <Route index element={<MyHome />} />
+                <Route path="card" element={<MyCard />} />
+                <Route path="card/pin" element={<MyPin />} />
+                <Route path="books" element={<BookList />} />
+                <Route path="books/:id" element={<BookDetail />} />
+                <Route path="loans" element={<MyLoans />} />
+                <Route path="wallet" element={<MyWalletPage />} />
               </Route>
               <Route path="*" element={<Home />} />
             </Routes>

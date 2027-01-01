@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { currentAuthHeader, numberDetail } from '../api/http';
 import { messageFor } from '../api/messages';
-import { isUnknown } from '../api/outcome';
+import { isUnknown, unknownText } from '../api/outcome';
 import * as api from '../api/real';
 import type { UnknownOp } from '../domain/cardLock';
 import {
@@ -72,6 +72,8 @@ interface ReaderCtx {
   returnLoan(loanId: number, pin: string): Promise<Result<LoanTx>>;
   topUp(amountVnd: number, pin: string): Promise<Result<Transaction>>;
   payFine(amountVnd: number, pin: string): Promise<Result<Transaction>>;
+  /** Cổng sinh viên: Backend tự mở và đóng phiên thẻ. */
+  myChangePin(oldPin: string, newPin: string): Promise<Result<{ changed: boolean; changedAt: string }>>;
 
   issue(student: Student, pin: string, expiresOn: string): Promise<Result<IssuedCard>>;
   /** Hỏi Backend xem lần phát hành chưa xác định đã có kết quả chưa (chỉ đọc). */
@@ -240,7 +242,7 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
 
   const addUnknown = useCallback((kind: string, f: Fail, cardId: number | null, cardText: string) => {
     setUnknowns((u) => [...u, {
-      key: uuid(), kind, cardId, cardText, operationId: numberDetail(f.details, 'operationId') ?? null, at: Date.now(), message: f.message,
+      key: uuid(), kind, cardId, cardText, operationId: numberDetail(f.details, 'operationId') ?? null, at: Date.now(), message: unknownText(f),
     }]);
   }, []);
   const clearUnknown = useCallback((match: (u: UnknownOp) => boolean) => setUnknowns((u) => u.filter((x) => !match(x))), []);
@@ -365,6 +367,16 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
     write: 'PAY_FINE', endsPin: true, onOk: syncCard,
   }), [exec, syncCard]);
 
+  const myChangePin = useCallback((o: string, n: string) => guarded(async () => {
+    const e = epoch.current;
+    writing.current = true;
+    const r = await api.myChangePin(o, n);
+    if (e !== epoch.current) return r;
+    writing.current = false;
+    if (!r.ok && isUnknown(r)) addUnknown('CHANGE_PIN', r, null, 'thẻ của tôi');
+    return r;
+  }), [guarded, addUnknown]);
+
   // ---------------- Phát hành ----------------
 
   /** Sau phát hành, cardAuth của phiên cũ không còn đúng: lưu log rồi đóng phiên. */
@@ -484,11 +496,11 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
   const value = useMemo<ReaderCtx>(() => ({
     readers, readersError, selected, phase, session, chip, card, pinVerified, profile, wallet, sessionNote, busy, apduLog: log, opSeq, unknowns, issues,
     loadReaders, select: setSelected, insert, refresh, reloadCard, eject, loadApduLog, touch,
-    verifyPin, loadProfile, loadWallet, readPhoto, changePin, unblock, renew, updateProfile, writePhoto, borrow, returnLoan, topUp, payFine,
+    verifyPin, loadProfile, loadWallet, readPhoto, changePin, unblock, renew, updateProfile, writePhoto, borrow, returnLoan, topUp, payFine, myChangePin,
     issue, lookupIssue, clearIssue, reconcileIssue, reconcile, checkCard, resolveWithChip, addUnknown, clearUnknown,
   }), [readers, readersError, selected, phase, session, chip, card, pinVerified, profile, wallet, sessionNote, busy, log, opSeq, unknowns, issues,
     loadReaders, insert, refresh, reloadCard, eject, loadApduLog, touch,
-    verifyPin, loadProfile, loadWallet, readPhoto, changePin, unblock, renew, updateProfile, writePhoto, borrow, returnLoan, topUp, payFine,
+    verifyPin, loadProfile, loadWallet, readPhoto, changePin, unblock, renew, updateProfile, writePhoto, borrow, returnLoan, topUp, payFine, myChangePin,
     issue, lookupIssue, clearIssue, reconcileIssue, reconcile, checkCard, resolveWithChip, addUnknown, clearUnknown]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

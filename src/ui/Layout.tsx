@@ -20,7 +20,10 @@ const ADMIN_NAV: NavGroup[] = [
     { to: '/loans', label: 'Khoản mượn' }, { to: '/transactions', label: 'Nhật ký giao dịch' }, { to: '/accounts', label: 'Tài khoản' },
   ] },
 ];
-const STUDENT_NAV: NavGroup[] = [{ title: 'Sinh viên', items: [{ to: '/me', label: 'Trang chủ', end: true }] }];
+const STUDENT_NAV: NavGroup[] = [{ title: 'Sinh viên', items: [
+  { to: '/me', label: 'Trang chủ', end: true }, { to: '/me/card', label: 'Thẻ của tôi' }, { to: '/me/books', label: 'Tìm sách' },
+  { to: '/me/loans', label: 'Sách mượn' }, { to: '/me/wallet', label: 'Số dư' },
+] }];
 const NAV: Record<Role, NavGroup[]> = { ADMIN: ADMIN_NAV, STUDENT: STUDENT_NAV };
 
 export function Layout() {
