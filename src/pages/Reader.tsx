@@ -1,266 +1,240 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { isUnknown } from '../api/outcome';
+import { commandLabel, swMeaning } from '../domain/apdu';
 import * as F from '../domain/fmt';
 import { preparePhoto, type PreparedPhoto } from '../domain/photo';
-import { isValidPin, isValidPuk } from '../domain/rules';
-import type { Fail } from '../domain/types';
+import { isValidPin } from '../domain/rules';
+import { opLabel, type Fail } from '../domain/types';
 import { useReader } from '../state/reader';
-import {
-  Button, Empty, ErrorBox, FailNote, KV, Modal, Note, PageHeader, Panel, Pill, SecretField, TextField, useToast,
-} from '../ui/kit';
+import { CardSlot, CheckCardButton, RenewModal, UnblockModal, useCardLock } from '../ui/CardSlot';
+import { AdminFail, LockNote, UnknownPanel } from '../ui/domain';
+import { Button, DataTable, Empty, FailNote, KV, Modal, Note, PageHeader, Panel, Pill, SecretField, TextField, useToast } from '../ui/kit';
+import { PinModal } from '../ui/PinGate';
 
-const APPLET: Record<string, { label: string; tone: 'green' | 'amber' | 'red' | 'gray' }> = {
-  BLANK: { label: 'Thẻ trắng (BLANK)', tone: 'gray' },
-  ACTIVE: { label: 'Hoạt động (ACTIVE)', tone: 'green' },
-  PIN_BLOCKED: { label: 'Khóa PIN (PIN_BLOCKED)', tone: 'amber' },
-  DESTROYED: { label: 'Đã hủy (DESTROYED)', tone: 'red' },
+type ModalName = 'pin' | 'change' | 'unblock' | 'renew' | 'profile' | 'photo';
+type Auth = { label: string; tone: 'green' | 'red' | 'amber' | 'gray' };
+const AUTH: Record<string, Auth> = {
+  VERIFIED: { label: 'Thẻ thật (đã kiểm chữ ký RSA)', tone: 'green' }, FAILED: { label: 'Không xác nhận được thẻ thật', tone: 'red' },
+  NOT_ENROLLED: { label: 'Chưa ghi danh khóa', tone: 'amber' }, BLANK: { label: 'Thẻ trắng, chưa có khóa', tone: 'gray' },
 };
 
-// ======================================================================
-// Backend thật: Virtual Reader + Card Session
-// ======================================================================
 export function ReaderPage() {
   const r = useReader();
-  const toast = useToast();
-  const [modal, setModal] = useState<null | 'pin' | 'change' | 'unblock' | 'profile' | 'photo'>(null);
+  const [modal, setModal] = useState<ModalName | null>(null);
+  const [unknown, setUnknown] = useState<{ what: string; error: Fail } | null>(null);
+  const [err, setErr] = useState<Fail | null>(null);
+  const readLock = useCardLock('read');
+  const writeLock = useCardLock('write');
+  const unblockLock = useCardLock('unblock');
+  const renewLock = useCardLock('renew');
 
-  // Tải một lần khi mở trang; lỗi thì dừng, người dùng bấm Thử lại.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!r.readers) void r.loadReaders(); }, []);
-
-  const connected = r.phase === 'connected' && r.session && r.chip;
-  const chip = r.chip;
-  const applet = chip ? APPLET[chip.appletState] ?? { label: chip.appletState, tone: 'gray' as const } : null;
-  const led = r.phase === 'connected' ? 'led-on' : r.phase === 'connecting' || r.phase === 'removing' ? 'led-busy' : r.phase === 'error' ? 'led-err' : '';
+  const chip = r.phase === 'connected' ? r.chip : null;
+  useEffect(() => { if (r.session) { setErr(null); setUnknown(null); } }, [r.session]);
+  const close = () => setModal(null);
+  const open = (m: ModalName) => { setErr(null); setModal(m); };
+  const read = async (fn: () => Promise<{ ok: true } | Fail>) => { setErr(null); const x = await fn(); if (!x.ok) setErr(x); };
+  // Thẻ bị hủy trả cardAuth = FAILED theo thiết kế; không được hiển thị như thẻ giả.
+  const auth: Auth | null = !chip ? null : chip.appletState === 'DESTROYED' ? { label: 'Không kiểm tra (thẻ đã bị hủy)', tone: 'gray' } : AUTH[chip.cardAuth ?? ''] ?? { label: 'Chưa rõ', tone: 'amber' };
 
   return (
     <>
-      <PageHeader title="Đầu đọc thẻ" subtitle="Đầu đọc ảo của Backend — mỗi lần chỉ một phiên thẻ, không tự thử lại." />
-      <div className="grid grid-main">
-        <div>
-          <Panel title={<><span className={`led ${led}`} aria-hidden="true" />Đầu đọc</>}
-            actions={<Button onClick={() => void r.loadReaders()} disabled={r.busy}>Tải lại danh sách</Button>}>
-            {r.readersError && <ErrorBox error={r.readersError} onRetry={() => void r.loadReaders()} />}
-            {r.readers && r.readers.length === 0 && <Empty title="Backend chưa cấu hình đầu đọc ảo" />}
-            {r.readers && r.readers.length > 0 && (
-              <div className="stack" role="radiogroup" aria-label="Chọn đầu đọc">
-                {r.readers.map((d) => (
-                  <label key={d.name} className="check" style={{ opacity: d.configured ? 1 : 0.6 }}>
-                    <input type="radio" name="reader" checked={r.selected === d.name} disabled={!!r.session || r.busy}
-                      onChange={() => r.select(d.name)} />
-                    <span><strong>{d.name}</strong>{' '}
-                      {d.cardPresent ? <Pill tone="green">Có thẻ</Pill> : <Pill>Chưa có thẻ</Pill>}{' '}
-                      {d.configured && <Pill tone="blue">Đầu đọc Backend</Pill>}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-            <div className="row" style={{ marginTop: 12 }}>
-              {!r.session ? (
-                <Button variant="primary" busy={r.phase === 'connecting'} disabled={!r.selected || r.busy} onClick={async () => { const x = await r.insert(); if (!x.ok) toast(x.message, 'error'); }}>Cắm thẻ / mở phiên</Button>
-              ) : (
-                <>
-                  <Button onClick={async () => { const x = await r.refresh(); if (!x.ok) toast(x.message, 'error'); }} disabled={r.busy}>Đọc lại trạng thái</Button>
-                  <Button variant="danger" onClick={() => void r.eject()} disabled={r.busy}>Rút thẻ</Button>
-                </>
-              )}
-            </div>
-          </Panel>
-
-          {r.error && r.phase === 'error' && <FailNote error={r.error} />}
-          {r.error && r.phase === 'idle' && <Note tone="amber">{r.error.message}</Note>}
-
-          {connected && chip && applet && (
+      <PageHeader title="Đầu đọc thẻ" subtitle="Cắm thẻ, xem trạng thái và theo dõi từng lệnh Backend gửi xuống thẻ." />
+      {unknown && <UnknownPanel what={unknown.what} error={unknown.error} />}
+      <div className="grid grid-2">
+        <CardSlot action="none" />
+        <Panel title="Trạng thái trên chip">
+          {!chip ? <Empty title="Chưa có thẻ" hint="Cắm thẻ để đọc trạng thái." /> : (
             <>
-              <Panel title="JAVA CARD · GET_STATUS" tone={chip.appletState === 'PIN_BLOCKED' ? 'warn' : undefined}>
-                <KV rows={[
-                  ['Card UID', <span className="mono">{chip.cardUid}</span>],
-                  ['Trạng thái applet', <Pill tone={applet.tone}>{applet.label}</Pill>],
-                  ['PIN còn lại', `${chip.pinTriesLeft}/3`],
-                  ['PUK còn lại', `${chip.pukTriesLeft}/5`],
-                  ['Đọc lúc', F.isoDateTime(chip.readAt)],
-                  ['Hết hạn phiên (idle)', F.isoDateTime(r.session!.idleExpiresAt)],
-                ]} />
-                {chip.appletState === 'BLANK' && <Note tone="blue" title="Thẻ trắng">Phát hành thẻ từ trang hồ sơ sinh viên (nút "Phát hành thẻ") để dùng đúng đầu đọc này.</Note>}
-                {chip.appletState === 'DESTROYED' && <Note tone="red" title="Thẻ đã bị hủy">Cần phát hành thẻ mới.</Note>}
-              </Panel>
-              <Panel title="BACKEND · MYSQL">
-                <KV rows={[
-                  ['Mã thẻ (cards.id)', chip.cardId ? String(chip.cardId) : 'Chưa đăng ký'],
-                  ['Sinh viên', chip.studentId ? <Link to={`/students/${chip.studentId}`}>Hồ sơ #{chip.studentId}</Link> : '—'],
-                  ['Phiên', <span className="mono">{r.session!.sessionId.slice(0, 8)}…</span>],
-                  ['Đầu đọc', r.session!.readerName],
-                ]} />
-              </Panel>
-
-              <Panel title="TRÊN THẺ · ĐỌC SAU XÁC THỰC PIN" actions={
-                chip.appletState === 'PIN_BLOCKED'
-                  ? <Button variant="primary" onClick={() => setModal('unblock')}>Mở khóa bằng PUK</Button>
-                  : chip.appletState === 'ACTIVE' && !r.pinVerified
-                    ? <Button variant="primary" onClick={() => setModal('pin')} disabled={r.busy}>Xác thực PIN</Button> : undefined
-              }>
-                {chip.appletState === 'ACTIVE' && !r.pinVerified && <Note tone="gray" title="Đang khóa">Hồ sơ trên chip chỉ đọc được sau khi xác thực PIN của chủ thẻ.</Note>}
-                {r.pinVerified && (
-                  <>
-                    <div className="row" style={{ marginBottom: 10 }}>
-                      <Pill tone="green">PIN đã xác thực</Pill>
-                      <Button onClick={async () => { const x = await r.loadProfile(); if (!x.ok) { toast(x.message, 'error'); if (x.code === 'CARD_PIN_NOT_VERIFIED') setModal('pin'); } }} disabled={r.busy}>Đọc hồ sơ trên thẻ</Button>
-                      <Button onClick={() => setModal('profile')} disabled={r.busy}>Sửa hồ sơ trên thẻ</Button>
-                      <Button onClick={() => setModal('photo')} disabled={r.busy}>Ảnh thẻ</Button>
-                      <Button onClick={() => setModal('change')} disabled={r.busy}>Đổi PIN</Button>
-                    </div>
-                    {r.profile && (
-                      <KV rows={[
-                        ['Họ tên', r.profile.fullName], ['MSSV', <span className="mono">{r.profile.studentCode}</span>],
-                        ['Ngày sinh', F.isoDate(r.profile.birthDate)], ['Lớp / khoa', r.profile.classDepartment],
-                        ['Hạn thẻ', F.isoDate(r.profile.expiryDate)], ['Nguồn', r.profile.source],
-                      ]} />
-                    )}
-                  </>
-                )}
-              </Panel>
+              <KV rows={[
+                ['Xác thực thẻ', auth && <Pill tone={auth.tone}>{auth.label}</Pill>],
+                ['Đối soát', chip.reconcileRequired ? <Pill tone="amber">Cần đối soát</Pill> : <Pill tone="green">Không vướng</Pill>],
+                ['Số lần thử PIN còn lại', `${chip.pinTriesLeft}/3`], ['Số lượt PUK còn lại', `${chip.pukTriesLeft}/5`],
+                ['Đọc lúc', F.isoDateTime(chip.readAt)],
+              ]} />
+              <LockNote lock={readLock ?? writeLock} />
             </>
           )}
-        </div>
-        <div>
-          <Panel title="Lưu ý an toàn">
-            <ul className="timeline">
-              <li>Web không gửi lệnh APDU; Backend điều phối thẻ.</li>
-              <li>PIN/PUK chỉ nằm trong ô nhập, xóa ngay sau khi gửi, không lưu.</li>
-              <li>Lệnh ghi mất phản hồi: <strong>không tự gửi lại</strong>; cắm lại thẻ, xác thực PIN và đọc thẻ để đối chiếu.</li>
-              <li>Rút thẻ hoặc đăng xuất sẽ đóng phiên trên Backend.</li>
-            </ul>
-          </Panel>
-        </div>
+        </Panel>
       </div>
 
-      {modal === 'pin' && <VerifyPinModal onClose={() => setModal(null)} />}
-      {modal === 'change' && <ChangePinModal onClose={() => setModal(null)} />}
-      {modal === 'unblock' && <UnblockModal onClose={() => setModal(null)} />}
-      {modal === 'profile' && <ProfileModal onClose={() => setModal(null)} />}
-      {modal === 'photo' && <PhotoModal onClose={() => setModal(null)} />}
+      {chip && chip.appletState !== 'BLANK' && (
+        <Panel title="Thao tác với thẻ" actions={r.pinVerified ? <Pill tone="green">PIN đã xác thực</Pill> : undefined}>
+          <div className="row">
+            {!r.pinVerified && <Button variant="primary" disabled={!!readLock || r.busy} onClick={() => open('pin')}>Nhập PIN để đọc thẻ</Button>}
+            {r.pinVerified && <>
+              <Button disabled={r.busy} onClick={() => void read(r.loadProfile)}>Đọc hồ sơ</Button>
+              <Button disabled={r.busy} onClick={() => void read(r.loadWallet)}>Đọc ví và lịch sử</Button>
+              <Button disabled={r.busy} onClick={() => open('photo')}>Ảnh thẻ</Button>
+              <Button disabled={r.busy || !!writeLock || !r.profile} onClick={() => open('profile')}>Sửa hồ sơ trên thẻ</Button>
+            </>}
+            <Button disabled={r.busy || !!writeLock} onClick={() => open('change')}>Đổi PIN</Button>
+            <Button variant={chip.appletState === 'PIN_BLOCKED' ? 'primary' : 'default'} disabled={r.busy || !!unblockLock} onClick={() => open('unblock')}>Mở khóa PIN</Button>
+            <Button disabled={r.busy || !!renewLock} onClick={() => open('renew')}>Gia hạn thẻ</Button>
+            <CheckCardButton />
+          </div>
+          <AdminFail error={err} />
+          {r.profile && (
+            <><hr className="sep" />
+              <h3 style={{ marginBottom: 10 }}>Hồ sơ đọc từ chip lúc {F.isoDateTime(r.profile.readAt)}</h3>
+              <KV rows={[
+                ['Họ tên', r.profile.fullName], ['MSSV', <span className="mono">{r.profile.studentCode}</span>],
+                ['Ngày sinh', F.isoDate(r.profile.birthDate)], ['Lớp / khoa', r.profile.classDepartment || '—'], ['Hạn thẻ', F.isoDate(r.profile.expiryDate)],
+              ]} /></>
+          )}
+          {r.wallet && <ChipWalletView />}
+        </Panel>
+      )}
+
+      <ApduPanel />
+
+      {modal === 'pin' && (
+        <PinModal title="Nhập PIN để đọc thẻ" confirm="Xác thực" onClose={close} onSubmit={async (pin) => {
+          const x = await r.verifyPin(pin);
+          if (!x.ok && x.code !== 'CARD_PIN_INCORRECT') setErr(x);
+          return x;
+        }} />
+      )}
+      {modal === 'change' && <ChangePinModal onClose={close} onUnknown={(error) => setUnknown({ what: 'đổi PIN', error })} />}
+      {modal === 'unblock' && <UnblockModal onClose={close} onUnknown={(error) => setUnknown({ what: 'mở khóa', error })} />}
+      {modal === 'renew' && r.card && <RenewModal card={r.card} onClose={close} onDone={() => undefined} onUnknown={(error) => setUnknown({ what: 'gia hạn', error })} />}
+      {modal === 'profile' && <ProfileModal onClose={close} onUnknown={(error) => setUnknown({ what: 'ghi hồ sơ', error })} />}
+      {modal === 'photo' && <PhotoModal canWrite={!writeLock} onClose={close} onUnknown={(error) => setUnknown({ what: 'ghi ảnh', error })} />}
     </>
   );
 }
 
-function VerifyPinModal({ onClose }: { onClose: () => void }) {
-  const r = useReader();
-  const [pin, setPin] = useState('');
-  const [err, setErr] = useState<Fail | null>(null);
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!isValidPin(pin) || busy) return;
-    setBusy(true); setErr(null);
-    const res = await r.verifyPin(pin); // một request; PIN xóa ngay
-    setPin(''); setBusy(false);
-    if (res.ok) { void r.loadProfile(); onClose(); } else setErr(res);
-  };
-  const blocked = err?.code === 'CARD_PIN_BLOCKED';
+function ChipWalletView() {
+  const w = useReader().wallet!;
   return (
-    <Modal title="Xác thực PIN của thẻ" onClose={onClose} width={400} footer={<>
-      <Button onClick={onClose}>{blocked ? 'Đóng' : 'Hủy'}</Button>
-      {!blocked && <Button variant="primary" busy={busy} disabled={!isValidPin(pin)} onClick={submit}>Xác thực</Button>}
-    </>}>
-      <form onSubmit={submit}>
-        {!blocked && <SecretField label="PIN (4–6 chữ số)" value={pin} onChange={setPin} max={6} autoFocus />}
-        {err && <Note tone="red">{err.message}{err.triesLeft !== undefined && err.code === 'CARD_PIN_INCORRECT' ? ` Còn ${err.triesLeft} lần thử.` : ''}</Note>}
-        <button type="submit" hidden />
-      </form>
-    </Modal>
+    <>
+      <hr className="sep" />
+      <h3 style={{ marginBottom: 10 }}>Ví đọc từ chip lúc {F.isoDateTime(w.readAt)}</h3>
+      <KV rows={[['Số dư', F.money(w.balanceVnd)], ['Nợ phạt', F.money(w.debtVnd)]]} />
+      <h3 style={{ margin: '16px 0 8px' }}>Sách đang mượn ({w.borrowed.length})</h3>
+      {w.borrowed.length === 0 ? <p className="muted">Không có.</p> : (
+        <DataTable caption="Sách đang mượn trên thẻ" rows={w.borrowed} rowKey={(b) => b.copyCode} columns={[
+          { key: 'b', header: 'Sách', render: (b) => b.bookTitle ?? '—' }, { key: 'c', header: 'Mã bản', render: (b) => <span className="mono">{b.copyCode}</span> },
+          { key: 'd', header: 'Hạn trả', render: (b) => <>{F.isoDate(b.dueAt)} {b.overdue && <Pill tone="red">Quá hạn</Pill>}</> },
+        ]} />
+      )}
+      <h3 style={{ margin: '16px 0 8px' }}>Lịch sử trên thẻ ({w.history.length})</h3>
+      {w.history.length === 0 ? <p className="muted">Chưa có giao dịch.</p> : (
+        <DataTable caption="Lịch sử trên thẻ" rows={w.history.map((h, i) => ({ ...h, i }))} rowKey={(h) => String(h.i)} columns={[
+          { key: 't', header: 'Loại', render: (h) => opLabel(h.type) }, { key: 'a', header: 'Thời gian', render: (h) => F.isoDateTime(h.at) },
+          { key: 'b', header: 'Sách', render: (h) => h.bookTitle ?? h.copyCode ?? '—' }, { key: 'm', header: 'Số tiền', align: 'right', render: (h) => (h.amountVnd ? F.money(h.amountVnd) : '—') },
+        ]} />
+      )}
+    </>
   );
 }
 
-function ChangePinModal({ onClose }: { onClose: () => void }) {
+/** Log APDU của phiên: phần trình diễn cách Backend nói chuyện với Java Card. */
+function ApduPanel() {
+  const r = useReader();
+  const { session, busy, opSeq, loadApduLog } = r;
+  // Tải lại sau mỗi thao tác; không polling.
+  useEffect(() => { if (session && !busy) void loadApduLog(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [session, opSeq]);
+  return (
+    <Panel title="Log APDU của phiên" actions={<Button onClick={() => void loadApduLog()} disabled={!session || busy}>Tải lại log</Button>}>
+      <p className="field-hint" style={{ marginBottom: 10 }}>
+        50 lệnh gần nhất, mới nhất ở trên. Không hiển thị nội dung lệnh nên không lộ PIN.{!session && r.apduLog.length > 0 && ' Phiên đã đóng, đây là log của phiên vừa rồi.'}
+      </p>
+      {r.apduLog.length === 0 ? <Empty title="Chưa có lệnh nào" hint="Cắm thẻ để bắt đầu một phiên." /> : (
+        <DataTable caption="Log APDU" rows={r.apduLog.map((e, i) => ({ ...e, i }))} rowKey={(e) => `${e.at}-${e.i}`} columns={[
+          { key: 'at', header: 'Giờ', render: (e) => <span className="mono">{F.clock(e.at)}</span> },
+          { key: 'cmd', header: 'Lệnh', render: (e) => { const l = commandLabel(e.command); return <><strong>{l ?? e.command}</strong>{l && <><br /><small className="mono muted">{e.command}</small></>}</>; } },
+          { key: 'ins', header: 'INS', render: (e) => <span className="apdu-hex">{e.ins}</span> },
+          { key: 'len', header: 'Gửi / nhận', align: 'right', render: (e) => `${e.sentLength} / ${e.receivedLength} byte` },
+          { key: 'sw', header: 'SW', render: (e) => <span className="apdu-hex">{e.sw ?? '—'}</span> },
+          { key: 'mean', header: 'Ý nghĩa', render: (e): ReactNode => { const m = swMeaning(e); return <Pill tone={m.tone}>{m.text}</Pill>; } },
+          { key: 'ms', header: 'Thời gian chạy', align: 'right', render: (e) => `${e.durationMs} ms` },
+        ]} />
+      )}
+    </Panel>
+  );
+}
+
+interface MP { onClose: () => void; onUnknown: (f: Fail) => void }
+
+function ChangePinModal({ onClose, onUnknown }: MP) {
   const r = useReader();
   const toast = useToast();
   const [o, setO] = useState(''); const [n, setN] = useState(''); const [n2, setN2] = useState('');
   const [err, setErr] = useState<Fail | null>(null); const [busy, setBusy] = useState(false);
   const bad = !isValidPin(o) || !isValidPin(n) || n !== n2 || o === n;
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
     if (bad || busy) return;
-    setBusy(true); setErr(null);
-    const res = await r.changePin(o, n);
-    setO(''); setN(''); setN2(''); setBusy(false);
-    if (res.ok) { toast('Đã đổi PIN.'); onClose(); } else setErr(res);
+    const [oldPin, newPin] = [o, n];
+    setO(''); setN(''); setN2(''); setBusy(true); setErr(null);
+    const res = await r.changePin(oldPin, newPin);
+    setBusy(false);
+    if (res.ok) { toast('Đã đổi PIN.'); onClose(); }
+    else if (isUnknown(res)) { onUnknown(res); onClose(); }
+    else setErr(res);
   };
   return (
-    <Modal title="Đổi PIN của thẻ" onClose={onClose} width={420} dismissible={!busy} footer={<><Button onClick={onClose} disabled={busy}>Hủy</Button><Button variant="primary" busy={busy} disabled={bad} onClick={submit}>Đổi PIN</Button></>}>
+    <Modal title="Đổi PIN của thẻ" onClose={onClose} width={420} dismissible={!busy} footer={<><Button onClick={onClose} disabled={busy}>Hủy</Button><Button variant="primary" busy={busy} disabled={bad} onClick={() => void submit()}>Đổi PIN</Button></>}>
       <form onSubmit={submit}>
         <SecretField label="PIN hiện tại" value={o} onChange={setO} max={6} autoFocus />
         <SecretField label="PIN mới" value={n} onChange={setN} max={6} error={n && o === n ? 'PIN mới phải khác PIN hiện tại.' : undefined} />
         <SecretField label="Nhập lại PIN mới" value={n2} onChange={setN2} max={6} error={n2 && n !== n2 ? 'Hai PIN không khớp.' : undefined} />
-        <FailNote error={err} /><button type="submit" hidden />
+        <AdminFail error={err} /><button type="submit" hidden />
       </form>
     </Modal>
   );
 }
 
-function UnblockModal({ onClose }: { onClose: () => void }) {
-  const r = useReader();
-  const toast = useToast();
-  const [puk, setPuk] = useState(''); const [n, setN] = useState(''); const [n2, setN2] = useState('');
-  const [err, setErr] = useState<Fail | null>(null); const [busy, setBusy] = useState(false);
-  const bad = !isValidPuk(puk) || !isValidPin(n) || n !== n2;
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (bad || busy) return;
-    setBusy(true); setErr(null);
-    const res = await r.unblock(puk, n);
-    setPuk(''); setN(''); setN2(''); setBusy(false);
-    if (res.ok) { toast('Đã mở khóa PIN.'); onClose(); } else setErr(res);
-  };
-  return (
-    <Modal title="Mở khóa PIN bằng PUK" onClose={onClose} width={420} dismissible={!busy} footer={<><Button onClick={onClose} disabled={busy}>Hủy</Button><Button variant="primary" busy={busy} disabled={bad} onClick={submit}>Mở khóa</Button></>}>
-      <form onSubmit={submit}>
-        <Note tone="amber">Nhập sai PUK 5 lần thẻ sẽ bị hủy vĩnh viễn. PUK còn lại: {r.chip?.pukTriesLeft ?? '?'}/5.</Note>
-        <SecretField label="PUK (8 chữ số)" value={puk} onChange={setPuk} max={8} autoFocus />
-        <SecretField label="PIN mới" value={n} onChange={setN} max={6} />
-        <SecretField label="Nhập lại PIN mới" value={n2} onChange={setN2} max={6} error={n2 && n !== n2 ? 'Hai PIN không khớp.' : undefined} />
-        <FailNote error={err} /><button type="submit" hidden />
-      </form>
-    </Modal>
-  );
-}
+const utf8 = (s: string) => new TextEncoder().encode(s.normalize('NFC')).length;
 
-function ProfileModal({ onClose }: { onClose: () => void }) {
+function ProfileModal({ onClose, onUnknown }: MP) {
   const r = useReader();
   const toast = useToast();
-  const p = r.profile;
-  const [name, setName] = useState(p?.fullName ?? '');
-  const [dob, setDob] = useState(p?.birthDate ? F.isoDate(p.birthDate) : '');
-  const [dept, setDept] = useState(p?.classDepartment ?? '');
+  // Chốt giá trị lúc mở hộp thoại: chỉ gửi trường đã đổi so với thẻ.
+  const [was] = useState(() => ({ name: r.profile?.fullName ?? '', dob: r.profile?.birthDate ?? null, dept: r.profile?.classDepartment ?? '' }));
+  const [name, setName] = useState(was.name);
+  const [dob, setDob] = useState(was.dob ? F.isoDate(was.dob) : '');
+  const [dept, setDept] = useState(was.dept);
   const [err, setErr] = useState<Fail | null>(null); const [busy, setBusy] = useState(false);
   const [local, setLocal] = useState<string | null>(null);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
     if (busy) return;
-    const nb = new TextEncoder().encode(name.trim()).length;
-    if (name.trim().length < 2) return setLocal('Nhập họ tên.');
-    if (nb > 48) return setLocal('Họ tên tối đa 48 byte UTF-8 trên chip.');
-    if (new TextEncoder().encode(dept.trim()).length > 32) return setLocal('Lớp/khoa tối đa 32 byte trên chip.');
-    let iso: string | null = null;
-    if (dob.trim()) { iso = F.parseVnDate(dob); if (!iso) return setLocal('Ngày sinh dạng dd/MM/yyyy.'); }
+    const nm = name.trim(), dp = dept.trim();
+    const iso = dob.trim() ? F.parseVnDate(dob) : null;
+    if (!nm) return setLocal('Họ tên không được để trống.');
+    if (utf8(nm) > 48) return setLocal('Họ tên tối đa 48 byte trên thẻ (chữ có dấu chiếm 2–3 byte).');
+    if (utf8(dp) > 32) return setLocal('Lớp / khoa tối đa 32 byte trên thẻ (chữ có dấu chiếm 2–3 byte).');
+    if (dob.trim() && !iso) return setLocal('Ngày sinh dạng dd/MM/yyyy.');
+    if (!iso && was.dob) return setLocal('Ngày sinh trên thẻ không xóa được. Nhập ngày đúng hoặc giữ nguyên.');
+    // null = giữ nguyên, "" = xóa.
+    const patch = { fullName: nm === was.name ? null : nm, dateOfBirth: iso === was.dob ? null : iso, classDepartment: dp === was.dept ? null : dp };
+    if (patch.fullName === null && patch.dateOfBirth === null && patch.classDepartment === null) return setLocal('Chưa có thay đổi nào để ghi.');
     setLocal(null); setBusy(true); setErr(null);
-    const res = await r.updateProfile({ fullName: name.trim(), dateOfBirth: iso, classDepartment: dept.trim() || null });
+    const res = await r.updateProfile(patch);
     setBusy(false);
-    if (res.ok) { toast('Đã ghi hồ sơ lên thẻ.'); onClose(); } else setErr(res);
+    if (res.ok) {
+      if (res.data.mysqlSynced === false) toast('Đã ghi lên thẻ nhưng hồ sơ trên hệ thống chưa cập nhật. Sửa thêm ở hồ sơ sinh viên.', 'error');
+      else if (res.data.verified === false) toast('Đã ghi lên thẻ nhưng chưa đọc lại được. Bấm "Đọc hồ sơ" để kiểm tra.', 'info');
+      else toast('Đã ghi hồ sơ lên thẻ.');
+      onClose();
+    } else if (isUnknown(res)) { onUnknown(res); onClose(); }
+    else setErr(res);
   };
   return (
-    <Modal title="Sửa hồ sơ trên thẻ" onClose={onClose} dismissible={!busy} footer={<><Button onClick={onClose} disabled={busy}>Hủy</Button><Button variant="primary" busy={busy} onClick={submit}>Ghi lên thẻ</Button></>}>
+    <Modal title="Sửa hồ sơ trên thẻ" onClose={onClose} dismissible={!busy} footer={<><Button onClick={onClose} disabled={busy}>Hủy</Button><Button variant="primary" busy={busy} onClick={() => void submit()}>Ghi lên thẻ</Button></>}>
       <form onSubmit={submit}>
-        <TextField label="Họ tên (≤ 48 byte)" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+        <TextField label="Họ tên" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         <TextField label="Ngày sinh" value={dob} onChange={(e) => setDob(e.target.value)} placeholder="dd/MM/yyyy" />
-        <TextField label="Lớp / khoa (≤ 32 byte)" value={dept} onChange={(e) => setDept(e.target.value)} />
+        <TextField label="Lớp / khoa" value={dept} onChange={(e) => setDept(e.target.value)} hint="Để trống để xóa khỏi thẻ." />
         {local && <Note tone="red">{local}</Note>}
-        <FailNote error={err} /><button type="submit" hidden />
+        <AdminFail error={err} /><button type="submit" hidden />
       </form>
     </Modal>
   );
 }
 
-function PhotoModal({ onClose }: { onClose: () => void }) {
+function PhotoModal({ onClose, onUnknown, canWrite }: MP & { canWrite: boolean }) {
   const r = useReader();
   const toast = useToast();
   const [prepared, setPrepared] = useState<PreparedPhoto | null>(null);
@@ -268,12 +242,14 @@ function PhotoModal({ onClose }: { onClose: () => void }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<Fail | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => () => { if (current) URL.revokeObjectURL(current); }, [current]);
+  useEffect(() => () => { if (prepared) URL.revokeObjectURL(prepared.previewUrl); }, [prepared]);
 
   const readCurrent = async () => {
     setErr(null); setMsg(null);
     const res = await r.readPhoto();
     if (res.ok) setCurrent(URL.createObjectURL(new Blob([res.data as unknown as BlobPart], { type: 'image/jpeg' })));
-    else if (res.code === 'CARD_PHOTO_NOT_FOUND') setMsg('Chip chưa có ảnh.');
+    else if (res.code === 'CARD_PHOTO_NOT_FOUND') setMsg('Thẻ chưa có ảnh.');
     else setErr(res);
   };
   const choose = async (f: File | undefined) => {
@@ -285,19 +261,22 @@ function PhotoModal({ onClose }: { onClose: () => void }) {
   const write = async () => {
     if (!prepared) return;
     setBusy(true); setErr(null);
-    const res = await r.writePhoto(prepared.bytes); // một request
+    const res = await r.writePhoto(prepared.bytes);
     setBusy(false);
-    if (res.ok) { toast(`Đã ghi ảnh ${F.bytes(prepared.bytes.length)} lên thẻ.`); onClose(); } else setErr(res);
+    if (res.ok) { toast(res.data.verified === false ? 'Đã ghi ảnh nhưng chưa đọc lại được. Bấm "Đọc ảnh từ thẻ" để kiểm tra.' : 'Đã ghi ảnh lên thẻ.', res.data.verified === false ? 'info' : 'ok'); onClose(); }
+    else if (isUnknown(res)) { onUnknown(res); onClose(); }
+    else setErr(res);
   };
   return (
-    <Modal title="Ảnh thẻ" onClose={onClose} width={560} dismissible={!busy} footer={<><Button onClick={onClose} disabled={busy}>Đóng</Button><Button variant="primary" busy={busy} disabled={!prepared} onClick={write}>Ghi ảnh lên thẻ</Button></>}>
+    <Modal title="Ảnh thẻ" onClose={onClose} width={560} dismissible={!busy} footer={<><Button onClick={onClose} disabled={busy}>Đóng</Button><Button variant="primary" busy={busy} disabled={!prepared || !canWrite || r.busy} onClick={write}>Ghi ảnh lên thẻ</Button></>}>
       <div className="row" style={{ alignItems: 'flex-start', gap: 20 }}>
-        <div><div className="photo-box" style={current ? { backgroundImage: `url(${current})` } : undefined}>{!current && 'Ảnh trên chip'}</div>
-          <Button onClick={readCurrent} style={{ marginTop: 8 }}>Đọc ảnh từ thẻ</Button></div>
+        <div><div className="photo-box" style={current ? { backgroundImage: `url(${current})` } : undefined}>{!current && 'Ảnh trên thẻ'}</div>
+          <Button onClick={readCurrent} disabled={r.busy} style={{ marginTop: 8 }}>Đọc ảnh từ thẻ</Button></div>
         <div><div className="photo-box" style={prepared ? { backgroundImage: `url(${prepared.previewUrl})` } : undefined}>{!prepared && 'Ảnh mới'}</div>
           <label className="btn" style={{ marginTop: 8 }}>Chọn ảnh…<input type="file" accept="image/jpeg,image/png" hidden onChange={(e) => void choose(e.target.files?.[0])} /></label></div>
       </div>
-      <p className="field-hint" style={{ marginTop: 10 }}>JPG/PNG ≤ 2 MB. Ảnh được cắt 3×4 và nén cho tới khi ≤ 3.072 byte (giới hạn trên chip).{prepared && ` Kết quả: ${prepared.width}×${prepared.height}, ${F.bytes(prepared.bytes.length)}, q=${prepared.quality}.`}</p>
+      <p className="field-hint" style={{ marginTop: 10 }}>JPG hoặc PNG tối đa 2 MB. Ảnh được cắt 3×4 và nén xuống tối đa 3.072 byte để vừa thẻ.{prepared && ` Kết quả: ${F.bytes(prepared.bytes.length)}.`}</p>
+      {!canWrite && <Note tone="amber">Thẻ đang bị khóa ghi nên chỉ đọc được ảnh.</Note>}
       {msg && <Note tone="amber">{msg}</Note>}
       <FailNote error={err} />
     </Modal>

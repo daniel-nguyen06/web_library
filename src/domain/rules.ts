@@ -8,7 +8,6 @@ export const MAX_SOURCE_PHOTO_BYTES = 2 * 1024 * 1024;
 export const MAX_CARD_PHOTO_BYTES = 3072;
 
 export const isValidPin = (pin: string | null | undefined): boolean => !!pin && /^\d{4,6}$/.test(pin);
-export const isValidPuk = (puk: string | null | undefined): boolean => !!puk && /^\d{8}$/.test(puk);
 
 /** Mã bản sao: 16 ký tự hex, viết hoa. null nếu sai. */
 export function normalizeCopyCode(raw: string): string | null {

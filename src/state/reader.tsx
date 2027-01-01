@@ -1,14 +1,32 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { currentAuthHeader, numberDetail } from '../api/http';
+import { messageFor } from '../api/messages';
+import { isUnknown } from '../api/outcome';
 import * as api from '../api/real';
-import { fail, ok, type CardProfile, type ChipStatus, type Fail, type Result, type VirtualReader } from '../domain/types';
+import type { UnknownOp } from '../domain/cardLock';
+import {
+  fail, ok,
+  type ApduLogEntry, type CardCheck, type CardInfo, type CardProfile, type ChipStatus, type ChipWallet, type Fail, type IssuedCard, type LoanTx,
+  type ReconcileResult, type Result, type Student, type Transaction, type VirtualReader,
+} from '../domain/types';
 import { useApp } from './app';
+import { uuid } from './hooks';
 
-export type ReaderPhase = 'idle' | 'connecting' | 'connected' | 'removing' | 'error';
+export type ReaderPhase = 'idle' | 'connecting' | 'connected' | 'removing';
+export interface ReaderSession { sessionId: string; readerName: string }
 
-export interface ReaderSession {
-  sessionId: string;
-  readerName: string;
-  idleExpiresAt?: string;
+/** Một lần bấm "Phát hành". Sống qua việc chuyển trang; không bao giờ chứa PIN. */
+export interface IssueAttempt {
+  studentId: number;
+  idempotencyKey: string;
+  operationId: number | null;
+  expiresOn: string;
+  /** Các thẻ sinh viên đã có trước khi gửi, để nhận ra thẻ của lần này. */
+  knownCardIds: number[];
+  sentAt: number;
+  state: 'sending' | 'done' | 'unknown' | 'failed';
+  result: IssuedCard | null;
+  error: Fail | null;
 }
 
 interface ReaderCtx {
@@ -18,37 +36,75 @@ interface ReaderCtx {
   phase: ReaderPhase;
   session: ReaderSession | null;
   chip: ChipStatus | null;
+  /** Hồ sơ thẻ trên Backend của thẻ đang trong đầu đọc. */
+  card: CardInfo | null;
   pinVerified: boolean;
   profile: CardProfile | null;
-  error: Fail | null;
+  wallet: ChipWallet | null;
+  /** Vì sao chưa có phiên: lỗi khi cắm thẻ hoặc phiên vừa bị đóng. */
+  sessionNote: Fail | null;
   busy: boolean;
+  apduLog: ApduLogEntry[];
+  /** Tăng sau mỗi thao tác, dùng để tải lại log và số việc cần đối soát. */
+  opSeq: number;
+  unknowns: UnknownOp[];
+  issues: Record<number, IssueAttempt>;
+
   loadReaders(): Promise<void>;
   select(name: string): void;
   insert(): Promise<Result<ReaderSession>>;
   refresh(): Promise<Result<ChipStatus>>;
+  reloadCard(): Promise<void>;
   eject(): Promise<void>;
+  loadApduLog(): Promise<void>;
+  touch(): void;
+
   verifyPin(pin: string): Promise<Result<api.VerifyPinResult>>;
   loadProfile(): Promise<Result<CardProfile>>;
-  changePin(oldPin: string, newPin: string): Promise<Result<api.ChangePinResult>>;
-  unblock(puk: string, newPin: string): Promise<Result<api.CardWriteResult>>;
-  updateProfile(p: { fullName: string; dateOfBirth: string | null; classDepartment: string | null }): Promise<Result<api.CardWriteResult>>;
-  writePhoto(jpeg: Uint8Array): Promise<Result<api.CardWriteResult>>;
+  loadWallet(): Promise<Result<ChipWallet>>;
   readPhoto(): Promise<Result<Uint8Array>>;
-  dismissError(): void;
+  changePin(oldPin: string, newPin: string): Promise<Result<api.ChangePinResult>>;
+  unblock(newPin: string): Promise<Result<api.UnblockResult>>;
+  renew(expiresOn: string): Promise<Result<api.RenewResult>>;
+  updateProfile(p: api.CardProfilePatch): Promise<Result<api.ProfileWriteResult>>;
+  writePhoto(jpeg: Uint8Array): Promise<Result<api.PhotoWriteResult>>;
+  borrow(copyCode: string, pin: string): Promise<Result<LoanTx>>;
+  returnLoan(loanId: number, pin: string): Promise<Result<LoanTx>>;
+  topUp(amountVnd: number, pin: string): Promise<Result<Transaction>>;
+  payFine(amountVnd: number, pin: string): Promise<Result<Transaction>>;
+
+  issue(student: Student, pin: string, expiresOn: string): Promise<Result<IssuedCard>>;
+  /** Hỏi Backend xem lần phát hành chưa xác định đã có kết quả chưa (chỉ đọc). */
+  lookupIssue(studentId: number): Promise<Result<IssueAttempt>>;
+  clearIssue(studentId: number): void;
+  reconcileIssue(operationId: number): Promise<Result<IssuedCard>>;
+  reconcile(operationId: number, type: string, pin: string): Promise<Result<ReconcileResult>>;
+  checkCard(pin: string): Promise<Result<CardCheck>>;
+  resolveWithChip(issueId: number, note: string, pin: string): Promise<Result<api.ResolveResult>>;
+  addUnknown(kind: string, f: Fail, cardId: number | null, cardText: string): void;
+  clearUnknown(match: (u: UnknownOp) => boolean): void;
 }
 
 const Ctx = createContext<ReaderCtx | null>(null);
 
-/** Lỗi khiến Backend đã/sẽ đóng phiên: bỏ phiên cục bộ, thủ thư phải cắm lại thẻ. */
+/** Lỗi khiến Backend đã đóng phiên: bỏ phiên cục bộ, phải cắm lại thẻ. */
 const SESSION_FATAL = new Set([
-  'CARD_SESSION_NOT_FOUND', 'CARD_MISMATCH', 'CARD_TIMEOUT', 'CARD_COMMUNICATION_FAILED',
-  'CARD_PIN_CHANGE_UNKNOWN', 'CARD_UNBLOCK_UNKNOWN', 'CARD_PROFILE_UPDATE_UNKNOWN', 'CARD_WRITE_UNKNOWN',
-  'CARD_WRITE_VERIFY_FAILED', 'CARD_PHOTO_WRITE_UNKNOWN', 'CARD_PHOTO_INCOMPLETE',
+  'CARD_SESSION_NOT_FOUND', 'CARD_MISMATCH', 'CARD_TIMEOUT', 'CARD_COMMUNICATION_FAILED', 'CARD_NOT_PRESENT', 'CARD_READER_UNAVAILABLE',
 ]);
+/** Backend xử lý phát hành tối đa 60 giây; quá mốc này mà không có ghi nhận nào thì yêu cầu đã không tới nơi. */
+const ISSUE_SETTLE_MS = 90_000;
+
+interface ExecOptions<T> {
+  /** Có `write` = lệnh ghi thẻ: kết quả không rõ sẽ được ghi vào danh sách chờ đối soát. */
+  write?: string;
+  /** Lệnh có kiểm PIN bên trong và kết thúc phiên PIN trên thẻ. */
+  endsPin?: boolean;
+  onOk?: (data: T, sid: string) => void | Promise<void>;
+}
 
 /**
- * Một phiên thẻ (Card Session) cho cả ứng dụng, như ReaderDeviceViewModel trên Android:
- * một phiên, một request tại một thời điểm, không polling, không tự thử lại; DELETE khi rút thẻ/đăng xuất.
+ * Nơi duy nhất giữ phiên thẻ: một phiên, một request tại một thời điểm, không polling, không tự gửi lại.
+ * `epoch` tăng khi đăng xuất/hết phiên để kết quả trả về muộn không ghi vào phiên đăng nhập mới.
  */
 export function ReaderProvider({ children }: { children: ReactNode }) {
   const { user, onReset } = useApp();
@@ -58,175 +114,382 @@ export function ReaderProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<ReaderPhase>('idle');
   const [session, setSession] = useState<ReaderSession | null>(null);
   const [chip, setChip] = useState<ChipStatus | null>(null);
+  const [card, setCard] = useState<CardInfo | null>(null);
   const [pinVerified, setPinVerified] = useState(false);
   const [profile, setProfile] = useState<CardProfile | null>(null);
-  const [error, setError] = useState<Fail | null>(null);
+  const [wallet, setWallet] = useState<ChipWallet | null>(null);
+  const [sessionNote, setSessionNote] = useState<Fail | null>(null);
   const [busy, setBusy] = useState(false);
+  const [log, setLog] = useState<ApduLogEntry[]>([]);
+  const [opSeq, setOpSeq] = useState(0);
+  const [unknowns, setUnknowns] = useState<UnknownOp[]>([]);
+  const [issues, setIssues] = useState<Record<number, IssueAttempt>>({});
 
   const sessionRef = useRef<ReaderSession | null>(null);
-  const busyRef = useRef(false);
-  const loadingRef = useRef(false);
-  sessionRef.current = session;
+  const chipRef = useRef<ChipStatus | null>(null);
+  const cardRef = useRef<CardInfo | null>(null);
+  const issuesRef = useRef<Record<number, IssueAttempt>>({});
+  const running = useRef<symbol | null>(null);
+  const writing = useRef(false);
+  const loadingReaders = useRef(false);
+  const epoch = useRef(0);
+  chipRef.current = chip;
+  cardRef.current = card;
 
-  const dropSession = useCallback((f: Fail | null, nextPhase: ReaderPhase = 'error') => {
-    setSession(null); setChip(null); setPinVerified(false); setProfile(null);
-    setPhase(nextPhase);
-    setError(f);
-  }, []);
+  const touch = useCallback(() => setOpSeq((n) => n + 1), []);
+  const putIssues = useCallback((next: Record<number, IssueAttempt>) => { issuesRef.current = next; setIssues(next); }, []);
+  const patchIssue = useCallback((studentId: number, p: Partial<IssueAttempt>) => {
+    const cur = issuesRef.current[studentId];
+    if (cur) putIssues({ ...issuesRef.current, [studentId]: { ...cur, ...p } });
+  }, [putIssues]);
 
-  /** Chạy đúng một request; từ chối khi đang có request khác. */
-  const guarded = useCallback(async <T,>(fn: () => Promise<Result<T>>): Promise<Result<T>> => {
-    if (busyRef.current) return fail('BUSY', 'Đang xử lý thao tác trước đó. Đợi giây lát.');
-    busyRef.current = true;
+  /** Xóa cờ PIN và dữ liệu đã đọc từ thẻ. */
+  const endPin = useCallback(() => { setPinVerified(false); setProfile(null); setWallet(null); }, []);
+
+  const dropSession = useCallback((note: Fail | null) => {
+    sessionRef.current = null;
+    setSession(null); setChip(null); setCard(null); endPin();
+    setPhase('idle');
+    setSessionNote(note);
+  }, [endPin]);
+
+  /** Chạy đúng một thao tác; từ chối khi đang có thao tác khác. */
+  const guarded = useCallback(async <T,>(fn: () => Promise<Result<T>>, silent = false): Promise<Result<T>> => {
+    if (running.current) return fail('BUSY', messageFor('BUSY'));
+    const me = Symbol();
+    running.current = me;
     setBusy(true);
     try {
       return await fn();
     } finally {
-      busyRef.current = false;
-      setBusy(false);
+      if (running.current === me) {
+        running.current = null;
+        setBusy(false);
+        if (!silent) touch();
+      }
     }
-  }, []);
+  }, [touch]);
 
-  // Đăng xuất hoặc 401: xóa ngay mọi dữ liệu thẻ; gửi đóng phiên nhưng không chờ.
+  // Đăng xuất hoặc 401: xóa ngay mọi dữ liệu; gửi đóng phiên nhưng không chờ.
   useEffect(() => onReset((auth) => {
     const s = sessionRef.current;
+    const wasWriting = writing.current;
+    epoch.current++;
+    running.current = null;
+    writing.current = false;
+    setBusy(false);
+    dropSession(null);
+    setReaders(null); setReadersError(null); setSelected(null); setLog([]); setUnknowns([]); putIssues({});
     if (s && auth) void api.closeCardSession(s.sessionId, auth);
-    sessionRef.current = null;
-    dropSession(null, 'idle');
-    setReaders(null); setReadersError(null); setSelected(null);
-  }), [onReset, dropSession]);
+    return wasWriting ? 'Một thao tác ghi thẻ đang chạy khi phiên kết thúc nên chưa rõ kết quả: kiểm tra trước khi làm lại.' : undefined;
+  }), [onReset, dropSession, putIssues]);
 
   // Đóng tab: cố gắng đóng phiên (không đảm bảo; Backend tự đóng sau 2 phút).
   useEffect(() => {
     const h = () => {
       const s = sessionRef.current;
-      if (s && !busyRef.current) void api.closeCardSession(s.sessionId);
+      if (s && !running.current) void api.closeCardSession(s.sessionId);
     };
     window.addEventListener('pagehide', h);
     return () => window.removeEventListener('pagehide', h);
   }, []);
 
-  const handleFail = useCallback(<T,>(r: Result<T>): Result<T> => {
-    if (r.ok) return r;
-    if (SESSION_FATAL.has(r.code)) dropSession(r);
-    else if (r.code === 'CARD_PIN_NOT_VERIFIED') setPinVerified(false);
-    return r;
-  }, [dropSession]);
-
   const loadReaders = useCallback(async () => {
-    if (!user || loadingRef.current) return;
-    loadingRef.current = true;
+    if (user?.role !== 'ADMIN' || loadingReaders.current) return;
+    const e = epoch.current;
+    loadingReaders.current = true;
     setReadersError(null);
     const r = await api.virtualReaders();
-    loadingRef.current = false;
+    loadingReaders.current = false;
+    if (e !== epoch.current) return;
     if (r.ok) {
       setReaders(r.data);
-      setReadersError(null);
-      setSelected((cur) => cur ?? r.data.find((x) => x.configured)?.name ?? r.data[0]?.name ?? null);
+      setSelected((cur) => (cur && r.data.some((x) => x.name === cur) ? cur : r.data.find((x) => x.configured)?.name ?? null));
     } else setReadersError(r);
   }, [user]);
 
-  const insert = useCallback(async (): Promise<Result<ReaderSession>> => {
-    if (sessionRef.current) return fail('SESSION_OPEN', 'Đã có một phiên thẻ đang mở. Rút thẻ trước.');
+  const fetchCard = useCallback(async (cardId: number | null | undefined) => {
+    if (!cardId) { setCard(null); return; }
+    const e = epoch.current;
+    const r = await api.getCard(cardId);
+    if (e === epoch.current && chipRef.current?.cardId === cardId) setCard(r.ok ? r.data : null);
+  }, []);
+  const reloadCard = useCallback(() => fetchCard(chipRef.current?.cardId), [fetchCard]);
+
+  const insert = useCallback((): Promise<Result<ReaderSession>> => {
+    if (sessionRef.current) return Promise.resolve(fail('SESSION_OPEN', 'Đã có một phiên thẻ đang mở. Rút thẻ trước.'));
     return guarded(async () => {
-      setPhase('connecting'); setError(null);
+      const e = epoch.current;
+      const auth = currentAuthHeader();
+      setPhase('connecting'); setSessionNote(null);
       const r = await api.openCardSession(selected ?? undefined);
-      if (!r.ok) { setPhase('error'); setError(r); return r; }
-      const s: ReaderSession = { sessionId: r.data.sessionId, readerName: r.data.readerName, idleExpiresAt: r.data.idleExpiresAt };
-      setSession(s); setChip(r.data.status); setPhase('connected'); setPinVerified(false); setProfile(null);
+      if (e !== epoch.current) {
+        if (r.ok && auth) void api.closeCardSession(r.data.sessionId, auth);
+        return fail('SESSION_ENDED', 'Phiên đăng nhập đã kết thúc.');
+      }
+      if (!r.ok) { setPhase('idle'); setSessionNote(r); return r; }
+      const s: ReaderSession = { sessionId: r.data.sessionId, readerName: r.data.readerName };
+      sessionRef.current = s;
+      chipRef.current = r.data.status;
+      setSession(s); setChip(r.data.status); setCard(null); endPin(); setLog([]);
+      await fetchCard(r.data.status.cardId);
+      if (e === epoch.current) setPhase('connected');
       return ok(s);
     });
-  }, [guarded, selected]);
+  }, [guarded, selected, fetchCard, endPin]);
 
-  const refresh = useCallback(async (): Promise<Result<ChipStatus>> => {
+  const addUnknown = useCallback((kind: string, f: Fail, cardId: number | null, cardText: string) => {
+    setUnknowns((u) => [...u, {
+      key: uuid(), kind, cardId, cardText, operationId: numberDetail(f.details, 'operationId') ?? null, at: Date.now(), message: f.message,
+    }]);
+  }, []);
+  const clearUnknown = useCallback((match: (u: UnknownOp) => boolean) => setUnknowns((u) => u.filter((x) => !match(x))), []);
+
+  /** Cập nhật trạng thái cục bộ theo lỗi chắc chắn của Backend. */
+  const absorb = useCallback((f: Fail) => {
+    const upd = (p: Partial<ChipStatus>) => setChip((c) => (c ? { ...c, ...p } : c));
+    if (SESSION_FATAL.has(f.code)) {
+      const s = sessionRef.current;
+      dropSession(f);
+      if (s && f.code !== 'CARD_SESSION_NOT_FOUND') void api.closeCardSession(s.sessionId);
+      return;
+    }
+    switch (f.code) {
+      case 'CARD_PIN_INCORRECT': endPin(); if (f.triesLeft !== undefined) upd({ pinTriesLeft: f.triesLeft }); break;
+      case 'CARD_PIN_BLOCKED': endPin(); upd({ appletState: 'PIN_BLOCKED', pinTriesLeft: 0 }); break;
+      case 'CARD_DESTROYED': endPin(); upd({ appletState: 'DESTROYED' }); break;
+      case 'CARD_PIN_NOT_VERIFIED': endPin(); break;
+      case 'CARD_RECONCILE_REQUIRED': upd({ reconcileRequired: true }); break;
+      case 'CARD_NOT_AUTHENTIC': endPin(); upd({ cardAuth: 'FAILED' }); break;
+      case 'CARD_NOT_ENROLLED': endPin(); upd({ cardAuth: 'NOT_ENROLLED' }); break;
+    }
+  }, [dropSession, endPin]);
+
+  /** Mọi lệnh qua phiên thẻ đi qua đây. */
+  const exec = useCallback(<T,>(fn: (sid: string) => Promise<Result<T>>, o: ExecOptions<T> = {}): Promise<Result<T>> => {
     const s = sessionRef.current;
-    if (!s) return fail('NO_SESSION', 'Chưa có phiên thẻ.');
+    if (!s) return Promise.resolve(fail('NO_SESSION', messageFor('NO_SESSION')));
     return guarded(async () => {
-      const r = await api.cardSessionStatus(s.sessionId);
-      if (r.ok) { setChip(r.data); return r; }
-      return handleFail(r);
-    });
-  }, [guarded, handleFail]);
-
-  const eject = useCallback(async () => {
-    const s = sessionRef.current;
-    if (!s) { setPhase('idle'); return; }
-    setPhase('removing');
-    await guarded(async () => {
-      const r = await api.closeCardSession(s.sessionId);
-      // 204 / 404 / mạng: dù sao cũng bỏ phiên cục bộ
-      setSession(null); setChip(null); setPinVerified(false); setProfile(null); setError(null); setPhase('idle');
-      if (!r.ok && r.code !== 'CARD_SESSION_NOT_FOUND') {
-        setError(fail(r.code, 'Đã rút thẻ cục bộ nhưng chưa xác nhận được Backend đã đóng phiên (sẽ tự hết hạn).'));
-      }
+      const e = epoch.current;
+      const cardId = chipRef.current?.cardId ?? null;
+      const cardText = cardRef.current?.studentName ?? chipRef.current?.cardUid ?? '';
+      if (o.write) writing.current = true;
+      const r = await fn(s.sessionId);
+      if (e !== epoch.current) return r;
+      writing.current = false;
+      if (o.endsPin) endPin();
+      if (r.ok) await o.onOk?.(r.data, s.sessionId);
+      else if (o.write && isUnknown(r)) {
+        addUnknown(o.write, r, cardId, cardText);
+        dropSession(fail('SESSION_CLOSED', 'Phiên thẻ đã đóng vì thao tác vừa rồi chưa rõ kết quả.'));
+        void api.closeCardSession(s.sessionId);
+      } else absorb(r);
       return r;
     });
-  }, [guarded]);
+  }, [guarded, endPin, addUnknown, dropSession, absorb]);
 
-  const withSession = useCallback(<T,>(fn: (sid: string) => Promise<Result<T>>): Promise<Result<T>> => {
+  const mergeChip = (p: { appletState?: string | null; pinTriesLeft?: number | null; pukTriesLeft?: number | null }) =>
+    setChip((c) => (c ? {
+      ...c, appletState: p.appletState ?? c.appletState, pinTriesLeft: p.pinTriesLeft ?? c.pinTriesLeft, pukTriesLeft: p.pukTriesLeft ?? c.pukTriesLeft,
+    } : c));
+  const syncCard = useCallback(() => fetchCard(chipRef.current?.cardId), [fetchCard]);
+  const syncStatus = useCallback(async (_: unknown, sid: string) => {
+    const st = await api.cardSessionStatus(sid);
+    if (st.ok) { chipRef.current = st.data; setChip(st.data); }
+    await syncCard();
+  }, [syncCard]);
+
+  const refresh = useCallback(() => exec((sid) => api.cardSessionStatus(sid), { onOk: (d) => { setChip(d); } }), [exec]);
+
+  const eject = useCallback(async () => {
+    if (!sessionRef.current) return;
+    await guarded(async () => {
+      const s = sessionRef.current!;
+      const e = epoch.current;
+      setPhase('removing');
+      const r = await api.closeCardSession(s.sessionId);
+      if (e !== epoch.current) return r;
+      const closed = r.ok || r.code === 'CARD_SESSION_NOT_FOUND';
+      dropSession(closed ? null : fail(r.code, 'Chưa xác nhận được Backend đã đóng phiên. Nếu đầu đọc báo bận, đợi tối đa 2 phút để phiên tự đóng.'));
+      return r;
+    });
+  }, [guarded, dropSession]);
+
+  const fetchLog = useCallback(async (sid: string) => {
+    const e = epoch.current;
+    const r = await api.apduLog(sid);
+    if (r.ok && e === epoch.current) setLog(r.data);
+    return r;
+  }, []);
+  const loadApduLog = useCallback(async () => {
     const s = sessionRef.current;
-    if (!s) return Promise.resolve(fail('NO_SESSION', 'Chưa có phiên thẻ. Cắm thẻ vào đầu đọc trước.'));
-    return guarded(async () => handleFail(await fn(s.sessionId)));
-  }, [guarded, handleFail]);
+    if (s) await guarded(() => fetchLog(s.sessionId), true);
+  }, [guarded, fetchLog]);
 
-  const verifyPin = useCallback((pin: string) => withSession(async (sid) => {
-    const r = await api.verifyCardPin(sid, pin);
+  const verifyPin = useCallback((pin: string) => exec((sid) => api.verifyCardPin(sid, pin), {
+    onOk: async (d, sid) => {
+      mergeChip(d);
+      setPinVerified(d.verified);
+      const p = await api.cardProfile(sid);
+      if (p.ok) setProfile(p.data); else absorb(p);
+    },
+  }), [exec, absorb]);
+  const loadProfile = useCallback(() => exec((sid) => api.cardProfile(sid), { onOk: (d) => { setProfile(d); } }), [exec]);
+  const loadWallet = useCallback(() => exec((sid) => api.cardWallet(sid), { onOk: (d) => { setWallet(d); } }), [exec]);
+  const readPhoto = useCallback(() => exec((sid) => api.readCardPhoto(sid)), [exec]);
+
+  const changePin = useCallback((o: string, n: string) => exec((sid) => api.changeCardPin(sid, o, n), {
+    write: 'CHANGE_PIN', onOk: (d) => { mergeChip(d); setPinVerified(d.pinVerified); },
+  }), [exec]);
+  const unblock = useCallback((n: string) => exec((sid) => api.unblockCard(sid, n), {
+    write: 'UNBLOCK', endsPin: true, onOk: (d) => { mergeChip(d); },
+  }), [exec]);
+  const renew = useCallback((expiresOn: string) => exec((sid) => api.renewCard(sid, expiresOn), {
+    write: 'RENEW_CARD', endsPin: true, onOk: syncCard,
+  }), [exec, syncCard]);
+  const updateProfile = useCallback((p: api.CardProfilePatch) => exec((sid) => api.updateCardProfile(sid, p), {
+    write: 'SET_INFO', onOk: (d) => { if (d.profile) setProfile(d.profile); },
+  }), [exec]);
+  const writePhoto = useCallback((jpeg: Uint8Array) => exec((sid) => api.writeCardPhoto(sid, jpeg), { write: 'SET_PHOTO' }), [exec]);
+
+  const borrow = useCallback((code: string, pin: string) => exec((sid) => api.borrow(sid, code, pin), {
+    write: 'BORROW', endsPin: true, onOk: syncCard,
+  }), [exec, syncCard]);
+  const returnLoan = useCallback((id: number, pin: string) => exec((sid) => api.returnLoan(id, sid, pin), {
+    write: 'RETURN', endsPin: true, onOk: syncCard,
+  }), [exec, syncCard]);
+  const topUp = useCallback((amount: number, pin: string) => exec((sid) => api.topUp(sid, amount, pin), {
+    write: 'TOPUP', endsPin: true, onOk: syncCard,
+  }), [exec, syncCard]);
+  const payFine = useCallback((amount: number, pin: string) => exec((sid) => api.payFine(sid, amount, pin), {
+    write: 'PAY_FINE', endsPin: true, onOk: syncCard,
+  }), [exec, syncCard]);
+
+  // ---------------- Phát hành ----------------
+
+  /** Sau phát hành, cardAuth của phiên cũ không còn đúng: lưu log rồi đóng phiên. */
+  const finishIssueSession = useCallback(async (sid: string) => {
+    await fetchLog(sid);
+    dropSession(fail('SESSION_CLOSED', 'Phiên phát hành đã đóng. Cắm lại thẻ để dùng tiếp.'));
+    void api.closeCardSession(sid);
+  }, [fetchLog, dropSession]);
+
+  const settleIssue = useCallback((studentId: number, r: Result<IssuedCard>) => {
     if (r.ok) {
-      setPinVerified(r.data.verified);
-      setChip((c) => c ? { ...c, appletState: r.data.appletState ?? c.appletState, pinTriesLeft: r.data.pinTriesLeft ?? c.pinTriesLeft } : c);
-    } else if (r.code === 'CARD_PIN_INCORRECT' || r.code === 'CARD_PIN_BLOCKED') {
-      // trạng thái bộ đếm đã đổi: đọc lại ở lần "Đọc lại trạng thái"
-      setPinVerified(false);
-      if (r.triesLeft !== undefined) setChip((c) => c ? { ...c, pinTriesLeft: r.triesLeft! } : c);
-      if (r.code === 'CARD_PIN_BLOCKED') setChip((c) => c ? { ...c, appletState: 'PIN_BLOCKED', pinTriesLeft: 0 } : c);
+      const st = r.data.operationStatus;
+      const state = st === 'SUCCEEDED' || st === 'RECONCILED' ? 'done' : st === 'FAILED' ? 'failed' : 'unknown';
+      patchIssue(studentId, { state, result: r.data, operationId: r.data.operationId, error: null });
+    } else {
+      const op = numberDetail(r.details, 'operationId') ?? issuesRef.current[studentId]?.operationId ?? null;
+      patchIssue(studentId, { state: isUnknown(r) ? 'unknown' : 'failed', error: r, operationId: op });
     }
-    return r;
-  }), [withSession]);
+  }, [patchIssue]);
 
-  const loadProfile = useCallback(() => withSession(async (sid) => {
-    const r = await api.cardProfile(sid);
-    if (r.ok) setProfile(r.data);
-    return r;
-  }), [withSession]);
-
-  const changePin = useCallback((o: string, n: string) => withSession(async (sid) => {
-    const r = await api.changeCardPin(sid, o, n);
-    if (r.ok) {
-      setPinVerified(r.data.pinVerified);
-      setChip((c) => c ? { ...c, appletState: r.data.appletState ?? c.appletState, pinTriesLeft: r.data.pinTriesLeft ?? c.pinTriesLeft } : c);
+  const issue = useCallback((student: Student, pin: string, expiresOn: string): Promise<Result<IssuedCard>> => {
+    const s = sessionRef.current;
+    if (!s) return Promise.resolve(fail('NO_SESSION', messageFor('NO_SESSION')));
+    const prev = issuesRef.current[student.id];
+    if (prev && (prev.state === 'sending' || prev.state === 'unknown')) {
+      return Promise.resolve(fail('ISSUE_PENDING', 'Lần phát hành trước chưa rõ kết quả. Đối soát trước, không phát hành lại.'));
     }
-    return r;
-  }), [withSession]);
+    return guarded(async () => {
+      const e = epoch.current;
+      const before = await api.listCards({ studentId: student.id, size: 100 });
+      if (e !== epoch.current || !before.ok) return before.ok ? fail('SESSION_ENDED', 'Phiên đăng nhập đã kết thúc.') : before;
+      const key = uuid();
+      putIssues({
+        ...issuesRef.current,
+        [student.id]: {
+          studentId: student.id, idempotencyKey: key, operationId: null, expiresOn, knownCardIds: before.data.map((c) => c.id),
+          sentAt: Date.now(), state: 'sending', result: null, error: null,
+        },
+      });
+      writing.current = true;
+      const r = await api.issueCard({ idempotencyKey: key, sessionId: s.sessionId, studentId: student.id, pin, expiresOn });
+      if (e !== epoch.current) return r;
+      writing.current = false;
+      settleIssue(student.id, r);
+      if (r.ok) await finishIssueSession(s.sessionId);
+      else if (isUnknown(r)) {
+        dropSession(fail('SESSION_CLOSED', 'Phiên thẻ đã đóng vì lần phát hành chưa rõ kết quả.'));
+        void api.closeCardSession(s.sessionId);
+      } else absorb(r);
+      return r;
+    });
+  }, [guarded, putIssues, settleIssue, finishIssueSession, dropSession, absorb]);
 
-  const unblock = useCallback((puk: string, np: string) => withSession(async (sid) => {
-    const r = await api.unblockCard(sid, puk, np);
-    if (r.ok) {
-      setPinVerified(false);
-      setChip((c) => c ? {
-        ...c, appletState: r.data.appletState ?? c.appletState,
-        pinTriesLeft: r.data.pinTriesLeft ?? c.pinTriesLeft, pukTriesLeft: r.data.pukTriesLeft ?? c.pukTriesLeft,
-      } : c);
-    } else if (r.code === 'CARD_PUK_INCORRECT' && r.triesLeft !== undefined) {
-      setChip((c) => c ? { ...c, pukTriesLeft: r.triesLeft! } : c);
+  const clearIssue = useCallback((studentId: number) => {
+    const next = { ...issuesRef.current };
+    delete next[studentId];
+    putIssues(next);
+  }, [putIssues]);
+
+  const lookupIssue = useCallback(async (studentId: number): Promise<Result<IssueAttempt>> => {
+    const a = issuesRef.current[studentId];
+    if (!a || a.state !== 'unknown') return a ? ok(a) : fail('NO_ISSUE', 'Không có lần phát hành nào cần kiểm tra.');
+    const e = epoch.current;
+    const cards = await api.listCards({ studentId, size: 100 });
+    if (!cards.ok) return cards;
+    const mine = cards.data.find((c) => !a.knownCardIds.includes(c.id));
+    const ops = mine ? await api.cardOperations(mine.id, { size: 100 }) : null;
+    if (ops && !ops.ok) return ops;
+    if (e !== epoch.current) return fail('SESSION_ENDED', 'Phiên đăng nhập đã kết thúc.');
+    const op = ops?.data.find((o) => o.operationType === 'ISSUE_CARD');
+    if (!mine) {
+      if (Date.now() - a.sentAt > ISSUE_SETTLE_MS) {
+        patchIssue(studentId, { state: 'failed', error: fail('ISSUE_NOT_RECORDED', 'Backend không ghi nhận lần phát hành này nên thẻ chắc chắn chưa được ghi. Có thể phát hành lại từ đầu.') });
+      }
+    } else if (op) {
+      if (op.status === 'FAILED') patchIssue(studentId, { state: 'failed', operationId: op.id, error: fail('CARD_OPERATION_FAILED', messageFor('CARD_OPERATION_FAILED')) });
+      else if (op.status === 'SUCCEEDED' || op.status === 'RECONCILED') {
+        patchIssue(studentId, {
+          state: 'done', operationId: op.id, error: null,
+          result: {
+            operationId: op.id, operationStatus: op.status, cardId: mine.id, cardUid: mine.cardUid, studentId,
+            issuanceStatus: mine.issuanceStatus, expiresOn: mine.expiresOn, issuedAt: mine.issuedAt,
+          },
+        });
+      } else patchIssue(studentId, { operationId: op.id });
     }
-    return r;
-  }), [withSession]);
+    return ok(issuesRef.current[studentId]);
+  }, [patchIssue]);
 
-  const updateProfile = useCallback((p: { fullName: string; dateOfBirth: string | null; classDepartment: string | null }) => withSession(async (sid) => {
-    const r = await api.updateCardProfile(sid, p);
-    if (r.ok && r.data.profile) setProfile(r.data.profile);
-    return r;
-  }), [withSession]);
+  // ---------------- Đối soát (chỉ đọc thẻ, không gửi lại lệnh ghi) ----------------
 
-  const writePhoto = useCallback((jpeg: Uint8Array) => withSession((sid) => api.writeCardPhoto(sid, jpeg)), [withSession]);
-  const readPhoto = useCallback(() => withSession((sid) => api.readCardPhoto(sid)), [withSession]);
+  const reconcileIssue = useCallback((opId: number) => exec((sid) => api.reconcileIssue(opId, sid), {
+    onOk: async (_, sid) => finishIssueSession(sid),
+  }).then((r) => {
+    const a = Object.values(issuesRef.current).find((x) => x.operationId === opId);
+    if (a && r.ok) settleIssue(a.studentId, r);
+    else if (a && !r.ok && r.code === 'CARD_OPERATION_FAILED') patchIssue(a.studentId, { state: 'failed', error: r });
+    return r;
+  }), [exec, finishIssueSession, settleIssue, patchIssue]);
+
+  const reconcile = useCallback((opId: number, type: string, pin: string) => exec((sid) => api.reconcileOperation(opId, sid, pin), {
+    endsPin: true,
+    onOk: async (d, sid) => {
+      const cardId = chipRef.current?.cardId;
+      clearUnknown((u) => u.operationId === opId || (u.operationId === null && u.cardId === cardId && u.kind === type));
+      await syncStatus(d, sid);
+    },
+  }), [exec, clearUnknown, syncStatus]);
+  const checkCard = useCallback((pin: string) => {
+    const cardId = chipRef.current?.cardId;
+    if (!cardId) return Promise.resolve(fail('CARD_NOT_REGISTERED', messageFor('CARD_NOT_REGISTERED')));
+    return exec((sid) => api.checkCard(cardId, sid, pin), { endsPin: true, onOk: syncStatus });
+  }, [exec, syncStatus]);
+  const resolveWithChip = useCallback((id: number, note: string, pin: string) =>
+    exec((sid) => api.resolveIssue(id, note, { sessionId: sid, pin }), { endsPin: true, onOk: syncStatus }), [exec, syncStatus]);
 
   const value = useMemo<ReaderCtx>(() => ({
-    readers, readersError, selected, phase, session, chip, pinVerified, profile, error, busy,
-    loadReaders, select: setSelected, insert, refresh, eject, verifyPin, loadProfile, changePin, unblock,
-    updateProfile, writePhoto, readPhoto, dismissError: () => setError(null),
-  }), [readers, readersError, selected, phase, session, chip, pinVerified, profile, error, busy,
-    loadReaders, insert, refresh, eject, verifyPin, loadProfile, changePin, unblock, updateProfile, writePhoto, readPhoto]);
+    readers, readersError, selected, phase, session, chip, card, pinVerified, profile, wallet, sessionNote, busy, apduLog: log, opSeq, unknowns, issues,
+    loadReaders, select: setSelected, insert, refresh, reloadCard, eject, loadApduLog, touch,
+    verifyPin, loadProfile, loadWallet, readPhoto, changePin, unblock, renew, updateProfile, writePhoto, borrow, returnLoan, topUp, payFine,
+    issue, lookupIssue, clearIssue, reconcileIssue, reconcile, checkCard, resolveWithChip, addUnknown, clearUnknown,
+  }), [readers, readersError, selected, phase, session, chip, card, pinVerified, profile, wallet, sessionNote, busy, log, opSeq, unknowns, issues,
+    loadReaders, insert, refresh, reloadCard, eject, loadApduLog, touch,
+    verifyPin, loadProfile, loadWallet, readPhoto, changePin, unblock, renew, updateProfile, writePhoto, borrow, returnLoan, topUp, payFine,
+    issue, lookupIssue, clearIssue, reconcileIssue, reconcile, checkCard, resolveWithChip, addUnknown, clearUnknown]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -236,4 +499,3 @@ export function useReader(): ReaderCtx {
   if (!v) throw new Error('ReaderProvider missing');
   return v;
 }
-

@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { isUnknown } from '../api/outcome';
 import * as api from '../api/real';
 import * as F from '../domain/fmt';
-import type { Fail, Student } from '../domain/types';
+import type { Fail, Student, UserRow } from '../domain/types';
 import { useAsync, useDebounced } from '../state/hooks';
 import {
   Avatar, Button, Chips, DataTable, Empty, ErrorBox, FailNote, KV, Loading, Note, PageHeader, Pager, Panel,
@@ -191,7 +191,7 @@ export function StudentAccount() {
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<Fail | null>(null);
-  const [done, setDone] = useState<api.UserResponse | null>(null);
+  const [done, setDone] = useState<UserRow | null>(null);
   const [unsure, setUnsure] = useState(false);
 
   useEffect(() => { if (q.data && !username) setUsername(q.data.studentCode.toLowerCase()); }, [q.data, username]);

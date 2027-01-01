@@ -51,16 +51,3 @@ export function uuid(): string {
   const h = [...b].map((x) => x.toString(16).padStart(2, '0'));
   return `${h.slice(0, 4).join('')}-${h.slice(4, 6).join('')}-${h.slice(6, 8).join('')}-${h.slice(8, 10).join('')}-${h.slice(10).join('')}`;
 }
-
-/** PUK 8 chữ số bằng bộ sinh ngẫu nhiên an toàn. */
-export function generatePuk(): string {
-  let out = '';
-  const buf = new Uint8Array(16);
-  while (out.length < 8) {
-    crypto.getRandomValues(buf);
-    for (const b of buf) {
-      if (b < 250 && out.length < 8) out += String(b % 10); // loại bỏ lệch modulo
-    }
-  }
-  return out;
-}

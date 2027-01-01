@@ -196,7 +196,6 @@ a { color: var(--primary); }
 .check-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 8px; background: var(--gray-bg); }
 .check-list li.pass { background: var(--green-bg); }
 .check-list li.fail { background: var(--red-bg); }
-.puk-box { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 2rem; letter-spacing: 0.25em; text-align: center; padding: 18px; background: #fffaf0; border: 2px dashed #e0b24a; border-radius: 12px; user-select: all; }
 .steps { display: flex; gap: 6px; margin-bottom: 20px; flex-wrap: wrap; }
 .step { padding: 6px 14px; border-radius: 999px; font-size: 0.84rem; background: var(--gray-bg); color: var(--muted); font-weight: 600; }
 .step-on { background: var(--navy-800); color: #fff; }
@@ -225,3 +224,4 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+.apdu-hex { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1rem; font-weight: 700; letter-spacing: 0.04em; }

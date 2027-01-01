@@ -230,13 +230,16 @@ export function Modal({ title, onClose, children, footer, width = 480, dismissib
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  // Giữ callback mới nhất trong ref để hiệu ứng chỉ chạy một lần: trang cha vẽ lại không làm con trỏ nhảy ô.
+  const live = useRef({ onClose, dismissible });
+  live.current = { onClose, dismissible };
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     const el = ref.current;
     const focusable = () => el?.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
     (el?.querySelector<HTMLElement>('[autofocus], input, select, textarea') ?? focusable()?.[0])?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && dismissible) { e.stopPropagation(); onClose(); }
+      if (e.key === 'Escape' && live.current.dismissible) { e.stopPropagation(); live.current.onClose(); }
       if (e.key === 'Tab') {
         const f = [...(focusable() ?? [])].filter((x) => !x.hasAttribute('disabled'));
         if (!f.length) return;
@@ -247,7 +250,7 @@ export function Modal({ title, onClose, children, footer, width = 480, dismissib
     };
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('keydown', onKey); prev?.focus(); };
-  }, [onClose, dismissible]);
+  }, []);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && dismissible) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ maxWidth: width }} ref={ref}>

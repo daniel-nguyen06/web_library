@@ -8,7 +8,7 @@ interface NavGroup { title: string; items: NavItem[] }
 
 const ADMIN_NAV: NavGroup[] = [
   { title: 'Vận hành quầy', items: [{ to: '/reader', label: 'Đầu đọc thẻ' }] },
-  { title: 'Quản lý', items: [{ to: '/students', label: 'Sinh viên' }] },
+  { title: 'Quản lý', items: [{ to: '/students', label: 'Sinh viên' }, { to: '/cards', label: 'Thẻ thông minh' }] },
 ];
 const STUDENT_NAV: NavGroup[] = [{ title: 'Sinh viên', items: [{ to: '/me', label: 'Trang chủ', end: true }] }];
 const NAV: Record<Role, NavGroup[]> = { ADMIN: ADMIN_NAV, STUDENT: STUDENT_NAV };

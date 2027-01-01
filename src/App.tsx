@@ -4,7 +4,8 @@ import { AppProvider, homeOf, useApp } from './state/app';
 import { ReaderProvider } from './state/reader';
 import { ToastProvider } from './ui/kit';
 import { Layout } from './ui/Layout';
-import { IssueRealCard } from './pages/IssueRealCard';
+import { CardDetail, CardList } from './pages/Cards';
+import { IssueCard } from './pages/IssueCard';
 import { Login } from './pages/Login';
 import { ReaderPage } from './pages/Reader';
 import { StudentAccount, StudentDetail, StudentForm, StudentList } from './pages/Students';
@@ -36,7 +37,9 @@ export default function App() {
                 <Route path="students/:id" element={<StudentDetail />} />
                 <Route path="students/:id/edit" element={<StudentForm />} />
                 <Route path="students/:id/account" element={<StudentAccount />} />
-                <Route path="students/:id/issue" element={<IssueRealCard />} />
+                <Route path="students/:id/issue" element={<IssueCard />} />
+                <Route path="cards" element={<CardList />} />
+                <Route path="cards/:id" element={<CardDetail />} />
               </Route>
               <Route path="me" element={<Guard role="STUDENT" />}>
                 <Route index element={<p>Cổng sinh viên</p>} />
